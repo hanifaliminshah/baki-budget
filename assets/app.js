@@ -23,7 +23,6 @@ const icons = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   backup: '<path d="M12 3v11m-4-4 4 4 4-4M5 14v6h14v-6"/>',
-  swap: '<path d="M4 7h16m-4-4 4 4-4 4m4 6H4m4-4-4 4 4 4"/>',
   check: '<path d="m5 12 4 4L19 6"/>'
 };
 
@@ -59,6 +58,7 @@ const monthFormat = new Intl.DateTimeFormat('en-BN', { month: 'long', year: 'num
 const monthShort = new Intl.DateTimeFormat('en-BN', { month: 'short' });
 const dateShort = new Intl.DateTimeFormat('en-BN', { month: 'short', day: 'numeric' });
 const dateLong = new Intl.DateTimeFormat('en-BN', { month: 'short', day: 'numeric', year: 'numeric' });
+const fieldDateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const storageKey = 'baki-budget-v1';
 const main = document.getElementById('main');
 const dialog = document.getElementById('dialog');
@@ -73,7 +73,7 @@ let toastTimer;
 let dialogTrigger;
 let pendingBackup;
 let calc = { expression: '', result: 0, history: '', solved: false, error: '' };
-let exchange = { from: 'BND', to: 'MYR', amount: '1' };
+let exchange = { from: 'BND', amount: '1' };
 
 function icon(name, size = 19) {
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${icons[name] || ''}</svg>`;
@@ -242,7 +242,7 @@ function monthControl() {
     <button class="icon-button" data-action="previous-month" aria-label="Previous month">${icon('previous', 16)}</button>
     <button class="month-label" type="button" data-action="choose-month" aria-expanded="false">${icon('calendar', 15)}${monthFormat.format(fromIso(month))}</button>
     <button class="icon-button" data-action="next-month" aria-label="Next month">${icon('next', 16)}</button>
-    <div class="month-popover" hidden><label>Go to month<input type="month" id="month-select" value="${month}" min="1900-01" max="2199-12"></label></div>
+    <div class="month-popover" hidden><label>Go to month${dateControl('month', `id="month-select" value="${month}" min="1900-01" max="2199-12"`)}</label></div>
   </div>`;
 }
 function header(action = '') {
@@ -482,6 +482,7 @@ function pressKey(key) {
         calc.history = calc.expression;
         calc.expression = String(calc.result);
         calc.solved = true;
+        setExchangeAmount(calc.result);
       } catch (error) {
         calc.error = error.message;
       }
@@ -525,13 +526,15 @@ function renderCalculator() {
       <div class="calc-display" tabindex="0" aria-label="Calculator display"><div class="calc-expression"></div><output id="calc-result" aria-live="polite">0</output></div>
       <div class="keypad">${keypad()}</div>
     </section>
-    ${section('Currency converter', `<div class="converter">
-      <div><label>From<select id="currency-from">${currencies(exchange.from)}</select></label>
-      <input aria-label="Amount to convert" id="currency-amount" type="number" step="any" inputmode="decimal" value="${escapeHtml(exchange.amount)}"></div>
-      <button class="icon-button" data-action="swap" aria-label="Swap currencies">${icon('swap')}</button>
-      <div><label>To<select id="currency-to">${currencies(exchange.to)}</select></label>
-      <output id="currency-result" aria-label="Converted amount" for="currency-amount currency-from currency-to"></output></div>
-      </div><div class="converter-foot"><button class="text-button" data-action="use-result">Use calculator result ${icon('arrow', 14)}</button><p id="exchange-rate" class="tiny-note"></p></div>`)}
+    ${section('Currency converter', `<div class="converter-inputs">
+      <label>From<select id="currency-from">${currencies(exchange.from)}</select></label>
+      <label>Amount<input id="currency-amount" type="number" step="any" inputmode="decimal" value="${escapeHtml(exchange.amount)}"></label>
+    </div>
+    <dl class="currency-results">
+      ${Object.keys(rates).map(code => `<div class="currency-row"><dt>${code}</dt>
+        <dd><output data-currency="${code}" aria-label="${code} amount" for="currency-amount currency-from"></output></dd></div>`).join('')}
+    </dl>
+    <div class="converter-foot"><button class="text-button" data-action="use-result">Use calculator result ${icon('arrow', 14)}</button><p class="tiny-note">Approximate fixed rates</p></div>`)}
   </div>`;
 }
 function exchangeFormat(value, code) {
@@ -539,13 +542,19 @@ function exchangeFormat(value, code) {
   return new Intl.NumberFormat('en-BN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 }
 function updateExchange() {
-  const ratio = rates[exchange.to] / rates[exchange.from];
-  const result = document.getElementById('currency-result');
-  if (!result) return;
-  const value = Number(exchange.amount) * ratio;
-  result.textContent = exchange.amount && Number.isFinite(value) ? exchangeFormat(value, exchange.to) : '—';
-  const readableRate = new Intl.NumberFormat('en-BN', { maximumSignificantDigits: 5 }).format(ratio);
-  document.getElementById('exchange-rate').textContent = `Approx. 1 ${exchange.from} = ${readableRate} ${exchange.to} · fixed rates`;
+  const base = Number(exchange.amount) / rates[exchange.from];
+  for (const output of document.querySelectorAll('[data-currency]')) {
+    const code = output.dataset.currency;
+    const value = base * rates[code];
+    output.textContent = exchange.amount && Number.isFinite(value) ? exchangeFormat(value, code) : '—';
+    output.closest('.currency-row').classList.toggle('is-source', code === exchange.from);
+  }
+}
+function setExchangeAmount(value) {
+  exchange.amount = String(value);
+  const input = document.getElementById('currency-amount');
+  if (input) input.value = exchange.amount;
+  updateExchange();
 }
 
 const renderPage = {
@@ -564,6 +573,7 @@ function render() {
   renderSidebar();
   renderMobileControls();
   main.innerHTML = renderPage[page](monthlyData(month));
+  syncDateControls(main);
   if (page === 'calculator') {
     updateCalc();
     updateExchange();
@@ -585,6 +595,7 @@ function showDialog(title, content) {
   const open = dialog.open;
   if (!open) dialogTrigger = document.activeElement;
   dialog.innerHTML = `<div class="dialog-top"><h2 id="dialog-title">${title}</h2><button class="icon-button" type="button" data-action="close" aria-label="Close dialog">${icon('close')}</button></div>${content}`;
+  syncDateControls(dialog);
   if (!open) dialog.showModal();
   (dialog.querySelector('[autofocus]') || dialog.querySelector('input, select, .entry-choice') || dialog.querySelector('button'))?.focus();
 }
@@ -604,6 +615,28 @@ function getOptions(options, selected) {
 }
 function field(label, name, attrs) {
   return `<label>${label}<input name="${name}" ${attrs}></label>`;
+}
+function dateControl(type, attrs) {
+  return `<span class="date-control" data-date-type="${type}">
+    <input type="${type}" ${attrs}><span class="date-face" aria-hidden="true"><span class="date-face-text"></span>${icon('calendar', 18)}</span>
+  </span>`;
+}
+function dateField(label, name, attrs, type = 'date') {
+  return `<label>${label}${dateControl(type, `name="${name}" ${attrs}`)}</label>`;
+}
+function syncDateValue(input) {
+  const control = input.closest('.date-control');
+  if (!control) return;
+  const type = control.dataset.dateType;
+  if (input.type !== type) return;
+  control.classList.add('has-native-picker');
+  const text = control.querySelector('.date-face-text');
+  const format = type === 'month' ? monthFormat : fieldDateFormat;
+  text.textContent = input.value ? format.format(fromIso(input.value)) : type === 'month' ? 'Choose month' : 'Choose date';
+  text.classList.toggle('date-placeholder', !input.value);
+}
+function syncDateControls(container) {
+  container.querySelectorAll('.date-control input').forEach(syncDateValue);
 }
 function defaultEntryDate() {
   return inMonth(today(), month) ? today() : month + '-01';
@@ -659,9 +692,9 @@ function openEntry(kind, row, schedule = false) {
   const name = field(nameLabel, 'name', `type="text" maxlength="90" placeholder="${placeholder}" value="${escapeHtml(row?.name)}" ${optional ? '' : 'required'} autofocus`);
   const amount = field(kind === 'grocery' ? 'Trip total (BND)' : 'Amount (BND)', 'amount',
     `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row?.amount ? (row.amount / 100).toFixed(2) : ''}" ${kind === 'grocery' ? '' : 'required'}`);
-  const dates = `<label><span class="date-label">Date</span><input name="date" type="date" min="1900-01-01" max="2199-12-31" required value="${dateHint.date}"></label>`;
+  const dates = dateField('<span class="date-label">Date</span>', 'date', `min="1900-01-01" max="2199-12-31" required value="${dateHint.date}"`);
   const end = (kind === 'loan' && (schedule || !edit))
-    ? `<div class="end-field">${field('Last payment month (optional)', 'end', `type="month" max="2199-12" value="${row?.end?.slice(0, 7) || ''}"`)}</div>` : '';
+    ? `<div class="end-field">${dateField('Last payment month (optional)', 'end', `max="2199-12" value="${row?.end?.slice(0, 7) || ''}"`, 'month')}</div>` : '';
   const freq = standaloneBill ? '<label>Bill frequency<select name="frequency"><option value="once">One-time</option><option value="monthly">Monthly</option></select></label>' : '';
   const note = schedule ? '<p class="tiny-note">Changes apply to future payments.</p>' : (standaloneBill || (kind === 'loan' && !edit)) ? '<p class="tiny-note posting-note"></p>' : '';
   showDialog(edit ? `Edit ${types[kind][0].toLowerCase()}` : types[kind][1], `<form class="form" id="entry-form" data-kind="${kind}" data-id="${escapeHtml(row?.id)}" data-schedule="${schedule}" data-min-date="${dateHint.firstAllowed || ''}">
@@ -693,7 +726,7 @@ function openGoal(goal) {
   showDialog(goal ? 'Edit savings goal' : 'New savings goal', `<form class="form" id="goal-form" data-id="${id}">
     ${field('Goal name', 'name', `type="text" maxlength="90" placeholder="e.g. Tokyo trip" value="${escapeHtml(goal?.name)}" required autofocus`)}
     ${field('Target amount (BND)', 'target', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${goal ? (goal.target / 100).toFixed(2) : ''}" required`)}
-    ${field('Target date (optional)', 'targetDate', `type="date" min="1900-01-01" max="2199-12-31" value="${goal?.targetDate || ''}"`)}
+    ${dateField('Target date (optional)', 'targetDate', `min="1900-01-01" max="2199-12-31" value="${goal?.targetDate || ''}"`)}
     ${goalFormActions(remove, Boolean(goal), 'Create goal')}
   </form>`);
 }
@@ -721,7 +754,7 @@ function openSavingsTransfer(goalId, row, withdrawing = false) {
     <label>Savings goal<select name="goal">${goals}</select></label>
     <label>Transfer type<select name="direction"><option value="deposit" ${selected === 'deposit' ? 'selected' : ''}>Add money</option><option value="withdraw" ${selected === 'withdraw' ? 'selected' : ''}>Withdraw</option></select></label>
     <div class="form-row">${field('Amount (BND)', 'amount', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row ? (Math.abs(row.amount) / 100).toFixed(2) : ''}" required autofocus`)}
-    ${field('Date', 'date', `type="date" min="1900-01-01" max="${today()}" value="${date}" required`)}</div>
+    ${dateField('Date', 'date', `min="1900-01-01" max="${today()}" value="${date}" required`)}</div>
     ${goalFormActions(remove, Boolean(row), 'Save transfer')}
   </form>`);
 }
@@ -977,42 +1010,31 @@ document.addEventListener('click', event => {
     case 'calc':
       pressKey(key);
       break;
-    case 'swap': {
-      const amount = Number(exchange.amount) * rates[exchange.to] / rates[exchange.from];
-      exchange = { from: exchange.to, to: exchange.from, amount: exchange.amount && Number.isFinite(amount) ? String(Number(amount.toPrecision(10))) : '' };
-      document.getElementById('currency-from').value = exchange.from;
-      document.getElementById('currency-to').value = exchange.to;
-      document.getElementById('currency-amount').value = exchange.amount;
-      updateExchange();
-      break;
-    }
     case 'use-result':
-      if (!calc.solved && calc.expression) pressKey('=');
-      if (calc.error) {
-        document.querySelector('.calc-display').focus();
-        break;
-      }
-      exchange.amount = String(calc.result);
-      document.getElementById('currency-amount').value = exchange.amount;
-      updateExchange();
+      if (!calc.solved && calc.expression) {
+        pressKey('=');
+        if (calc.error) document.querySelector('.calc-display').focus();
+      } else setExchangeAmount(calc.result);
       break;
   }
 });
 document.addEventListener('change', event => {
   const input = event.target;
+  if (input.matches('.date-control input')) syncDateValue(input);
   if (input.id === 'month-select') selectMonth(input.value, 'choose-month');
   if (input.id === 'expense-filter') {
     filter = input.value;
     render();
     document.getElementById(input.id)?.focus();
   }
-  if (input.id === 'currency-from' || input.id === 'currency-to') {
-    exchange[input.id.replace('currency-', '')] = input.value;
+  if (input.id === 'currency-from') {
+    exchange.from = input.value;
     updateExchange();
   }
   if (input.form?.id === 'entry-form' && ['frequency', 'date'].includes(input.name)) entryFields(input.form);
 });
 document.addEventListener('input', event => {
+  if (event.target.matches('.date-control input')) syncDateValue(event.target);
   if (event.target.id === 'currency-amount') {
     exchange.amount = event.target.value;
     updateExchange();
