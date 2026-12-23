@@ -46,7 +46,7 @@ const types = {
   loan: ['Loan', 'Add loan'],
   investment: ['Investment', 'Add investment']
 };
-const incomeTypes = ['Salary', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
+const incomeTypes = ['Salary', 'Carry-over', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
 const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other'];
 const expenseGroups = [
   ['Everyday', ['expense'], '#8b9bbb'],
@@ -106,51 +106,29 @@ function getPage() {
   const hash = location.hash.slice(1);
   return Object.hasOwn(pages, hash) ? hash : 'overview';
 }
-function emptyData() { return { demo: false, entries: [], schedules: [], skipped: [], goals: [] }; }
-function sampleData() {
-  const key = today().slice(0, 7);
-  const day = fromIso(today()).getDate();
-  const payDate = (offset) => dateForDay(key, Math.max(1, day - offset));
-  const examples = [
-    ['income', 'Monthly salary', 285000, payDate(19), 'Salary'],
-    ['income', 'Freelance design', 32500, payDate(7), 'Side hustle'],
-    ['grocery', 'Hua Ho', 8675, payDate(1), ''],
-    ['expense', 'Fuel', 4220, payDate(2), 'Transport'],
-    ['investment', 'Index fund', 22500, payDate(4), ''],
-    ['expense', 'Lunch', 1770, payDate(5), 'Dining'],
-    ['grocery', 'Supa Save', 5435, payDate(8), ''],
-    ['expense', 'Household supplies', 3725, payDate(13), 'Shopping'],
-    ['bill', 'Water bill', 1460, payDate(10), ''],
-    ['bill', 'Home insurance', 14250, payDate(17), '']
-  ];
+function emptyData() { return { entries: [], schedules: [], skipped: [], goals: [] }; }
+function withoutDemo({ entries, schedules, skipped, goals = [], demo }) {
+  if (!demo) return { entries, schedules, skipped, goals };
+  const isSample = id => typeof id === 'string' && id.startsWith('sample-');
   return {
-    demo: true,
-    entries: [
-      ...examples.map(([kind, name, amount, date, category], i) => ({ id: 'sample-entry-' + i, kind, name, amount, date, category })),
-      { id: 'sample-trip-initial', kind: 'saving', goalId: 'sample-trip', amount: 43500, date: shiftMonth(key, -1) + '-15' },
-      { id: 'sample-trip-month', kind: 'saving', goalId: 'sample-trip', amount: 15000, date: payDate(3) },
-      { id: 'sample-emergency-initial', kind: 'saving', goalId: 'sample-emergency', amount: 87500, date: shiftMonth(key, -1) + '-18' }
-    ],
-    goals: [
-      { id: 'sample-trip', name: 'Tokyo trip', target: 140000, targetDate: shiftMonth(key, 7) + '-15' },
-      { id: 'sample-emergency', name: 'Emergency fund', target: 250000, targetDate: '' }
-    ],
-    schedules: [
-      { id: 'sample-home', kind: 'bill', name: 'House rent', amount: 62500, start: dateForDay(key, 1) },
-      { id: 'sample-net', kind: 'bill', name: 'Home internet', amount: 5890, start: dateForDay(key, Math.min(30, day + 1)) },
-      { id: 'sample-car', kind: 'loan', name: 'Car instalment', amount: 36500, start: dateForDay(key, Math.min(31, day + 4)), end: shiftMonth(key, 20) + '-01' }
-    ],
-    skipped: []
+    entries: entries.filter(row => !isSample(row.id) && !isSample(row.goalId)),
+    schedules: schedules.filter(row => !isSample(row.id)),
+    skipped: skipped.filter(id => !isSample(id)),
+    goals: goals.filter(row => !isSample(row.id))
   };
 }
 function readData() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (saved && Array.isArray(saved.entries) && Array.isArray(saved.schedules) && Array.isArray(saved.skipped)) {
-      return { ...saved, goals: Array.isArray(saved.goals) ? saved.goals : [] };
+      const budget = withoutDemo({ ...saved, goals: Array.isArray(saved.goals) ? saved.goals : [] });
+      if (saved.demo) {
+        try { localStorage.setItem(storageKey, JSON.stringify(budget)); } catch {}
+      }
+      return budget;
     }
   } catch {}
-  return sampleData();
+  return emptyData();
 }
 function persist() {
   try {
@@ -244,10 +222,9 @@ function renderSidebar() {
   const link = (key) => `<a class="nav-link" href="#${key}" ${page === key ? 'aria-current="page"' : ''}>${icon(pages[key][1])}${pages[key][0]}</a>`;
   document.getElementById('navigation').innerHTML =
     `<div class="nav-group">${Object.keys(pages).slice(0, -1).map(link).join('')}</div><div class="nav-group">${link('calculator')}</div>`;
-  document.getElementById('sidebar-footer').innerHTML = (data.demo
-    ? `<div class="local-note"><span class="mini-icon">${icon('wallet', 16)}</span><div><strong>Demo data</strong><button data-action="fresh">Start fresh</button></div></div>`
-    : `<div class="local-note"><span class="mini-icon">${icon('local', 16)}</span><div><strong>On this device</strong><small>Saved in this browser</small></div></div>`)
-    + `<button class="backup-button" data-action="backup">${icon('backup', 17)}Backup &amp; restore</button>`;
+  document.getElementById('sidebar-footer').innerHTML =
+    `<div class="local-note"><span class="mini-icon">${icon('local', 16)}</span><div><strong>On this device</strong><small>Saved in this browser</small></div></div>
+    <button class="backup-button" data-action="backup">${icon('backup', 17)}Backup &amp; restore</button>`;
   document.querySelector('.sidebar-dismiss').innerHTML = icon('close', 19);
 }
 function renderMobileControls() {
@@ -361,7 +338,10 @@ function detailPage(key, statistics, content) {
 }
 function renderIncome({ income }) {
   const salary = sum(income.filter(row => row.category === 'Salary'));
-  return detailPage('income', detailStat('Total income', bnd(sum(income))) + detailStat('Salary', bnd(salary)) + detailStat('Other income', bnd(sum(income) - salary)),
+  const carryOver = sum(income.filter(row => row.category === 'Carry-over'));
+  const total = sum(income);
+  return detailPage('income', detailStat('Total income', bnd(total)) + detailStat('Salary', bnd(salary)) +
+    detailStat('Carry-over', bnd(carryOver)) + detailStat('Other income', bnd(total - salary - carryOver)),
     section('Income entries', income.length ? rowList(income) : empty('No income this month', 'Start with your salary. Add other income as it comes in.', 'income')));
 }
 function renderExpenses({ expenses, upcoming }) {
@@ -825,6 +805,7 @@ function openBackup() {
       <p class="form-error" role="alert" hidden></p>
       <div class="form-actions"><button class="button primary" type="submit">Review restore</button></div>
     </form>
+    <div><button class="button danger" data-action="reset-budget">Reset budget</button></div>
   </div>`);
 }
 function downloadBackup() {
@@ -862,7 +843,7 @@ function validateBackup({ format, version, budget } = {}) {
     (row.items == null || (Array.isArray(row.items) &&
       row.items.every(item => item && typeof item.name === 'string' && backupAmount(item.amount)))))) return null;
   if (!goals.every(goal => goalHistoryIsValid(entries.filter(row => row.kind === 'saving' && row.goalId === goal.id)))) return null;
-  return { entries, schedules, skipped, goals, demo: Boolean(demo) };
+  return withoutDemo({ entries, schedules, skipped, goals, demo });
 }
 async function reviewBackup(form) {
   const file = new FormData(form).get('backup');
@@ -977,17 +958,13 @@ document.addEventListener('click', event => {
       data.schedules = data.schedules.filter(schedule => schedule.id !== id);
       finishChange('Recurring payments stopped');
       break;
-    case 'fresh':
-      setMenu(false);
-      askConfirmation('Start with a clean budget?', 'This removes the sample entries, schedules, and goals, including transfers to sample goals.', 'confirm-fresh', 'Remove demo data');
+    case 'reset-budget':
+      askConfirmation('Reset your budget?', 'This deletes all entries, recurring payments, and savings goals saved in this browser.', 'confirm-reset', 'Delete all data');
       break;
-    case 'confirm-fresh':
-      data.entries = data.entries.filter(entry => !entry.id.startsWith('sample-') && !entry.goalId?.startsWith('sample-'));
-      data.schedules = data.schedules.filter(schedule => !schedule.id.startsWith('sample-'));
-      data.skipped = data.skipped.filter(id => !id.startsWith('sample-'));
-      data.goals = data.goals.filter(goal => !goal.id.startsWith('sample-'));
-      data.demo = false;
-      finishChange('Demo data removed', today().slice(0, 7));
+    case 'confirm-reset':
+      data = emptyData();
+      if (page !== 'overview') location.hash = 'overview';
+      finishChange('Budget reset', today().slice(0, 7));
       break;
     case 'add-item':
       dialog.querySelector('.trip-items').insertAdjacentHTML('beforeend', tripItem());
