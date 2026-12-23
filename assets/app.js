@@ -153,25 +153,13 @@ function occurrence(schedule, key) {
     amount: schedule.amount
   };
 }
-function existingOccurrences() {
-  return new Set([...data.entries.map(entry => entry.id), ...data.skipped]);
-}
-function postDuePayments(asOf = today()) {
-  const current = asOf.slice(0, 7);
-  const known = existingOccurrences();
-  let changed = false;
-  for (const schedule of data.schedules) {
-    const last = schedule.end && schedule.end.slice(0, 7) < current ? schedule.end.slice(0, 7) : current;
-    for (let key = schedule.start.slice(0, 7); key <= last; key = shiftMonth(key, 1)) {
-      const row = occurrence(schedule, key);
-      if (row.date <= asOf && !known.has(row.id)) {
-        data.entries.push(row);
-        known.add(row.id);
-        changed = true;
-      }
-    }
-  }
-  if (changed) persist();
+function paymentsForMonth(key) {
+  const recorded = new Map(data.entries.filter(entry => entry.scheduleMonth === key).map(entry => [entry.id, entry]));
+  const skipped = new Set(data.skipped);
+  return data.schedules.map(schedule => occurrence(schedule, key)).filter(Boolean)
+    .map(row => ({ ...row, payment: recorded.get(row.id) }))
+    .filter(row => row.payment || !skipped.has(row.id))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 function monthlyData(key) {
   const rows = data.entries.filter(entry => inMonth(entry.date, key)).sort((a, b) => b.date.localeCompare(a.date));
@@ -179,11 +167,10 @@ function monthlyData(key) {
   const investments = rows.filter(row => row.kind === 'investment');
   const savings = rows.filter(row => row.kind === 'saving');
   const expenses = rows.filter(row => !['income', 'investment', 'saving'].includes(row.kind));
-  const known = existingOccurrences();
-  const upcoming = data.schedules.map(schedule => occurrence(schedule, key))
-    .filter(row => row && row.date > today() && !known.has(row.id)).sort((a, b) => a.date.localeCompare(b.date));
-  const left = sum(income) - sum(expenses) - sum(investments) - sum(upcoming) - sum(savings);
-  return { rows, income, investments, expenses, upcoming, savings, left };
+  const payments = paymentsForMonth(key);
+  const unpaid = payments.filter(row => !row.payment);
+  const left = sum(income) - sum(expenses) - sum(investments) - sum(unpaid) - sum(savings);
+  return { rows, income, investments, expenses, payments, unpaid, savings, left };
 }
 function goalEntries(goalId) {
   return data.entries.filter(row => row.kind === 'saving' && row.goalId === goalId);
@@ -307,31 +294,44 @@ function metric(key, rows, label) {
   return `<a class="card metric" href="#${key}"><span class="mini-icon ${symbol}">${icon(symbol)}</span>
     <span><span class="metric-label">${label || title}</span><strong class="metric-value">$${money(sum(rows))}</strong></span><span class="metric-arrow">${icon('next', 15)}</span></a>`;
 }
-function upcomingList(upcoming) {
-  if (!upcoming.length) return empty('You’re all caught up', 'Any remaining monthly payments will appear here.');
-  return `<div class="upcoming">${upcoming.map(row => {
-    const date = fromIso(row.date);
-    return `<button class="upcoming-row" data-action="edit-schedule" data-id="${escapeHtml(row.scheduleId)}">
+function paymentRow(row) {
+  const date = fromIso(row.date);
+  const id = escapeHtml(row.id);
+  const name = escapeHtml(row.name);
+  const status = row.payment ? `Paid ${dateShort.format(fromIso(row.payment.date))}`
+    : row.date < today() ? 'Overdue' : row.date === today() ? 'Due today' : 'Unpaid';
+  return `<div class="payment-row">
+    <button class="payment-details row-edit" data-action="edit-schedule" data-id="${escapeHtml(row.scheduleId)}" aria-label="Edit ${name} schedule">
       <span class="date-tile"><small>${monthShort.format(date)}</small><strong>${date.getDate()}</strong></span>
-      <span class="row-title"><strong>${escapeHtml(row.name)}</strong><small>${entryCategory(row)}</small></span>
-      <span class="row-amount">$${money(row.amount)}</span>
-    </button>`;
-  }).join('')}</div><p class="upcoming-total"><span>Still due this month</span><strong>${bnd(sum(upcoming))}</strong></p>`;
+      <span class="row-title"><strong>${name}</strong><small>${entryCategory(row)} · ${status}</small></span>
+    </button>
+    <div class="payment-actions">
+      <span class="row-amount">$${money(row.payment?.amount ?? row.amount)}</span>
+      ${row.payment
+        ? `<button class="text-button" data-action="undo-paid" data-id="${id}" aria-label="Undo paid for ${name}">Undo paid</button>`
+        : `<button class="button primary" data-action="mark-paid" data-id="${id}" aria-label="Mark ${name} paid">${icon('check', 15)}Paid</button>`}
+    </div>
+  </div>`;
 }
-function renderOverview({ rows, income, investments, expenses, upcoming, savings, left }) {
+function unpaidList(unpaid) {
+  if (!unpaid.length) return empty('You’re all caught up', 'Any unpaid monthly bills and loans will appear here.');
+  return `<div class="payment-list">${unpaid.map(paymentRow).join('')}</div>
+    <p class="upcoming-total"><span>Unpaid this month</span><strong>${bnd(sum(unpaid))}</strong></p>`;
+}
+function renderOverview({ rows, income, investments, expenses, unpaid, savings, left }) {
   return header(actionButton('add', 'Add entry')) + `<div class="overview-top">
     <section class="card hero">
       <h2 class="hero-title">${icon('wallet', 18)}Money left this month</h2>
       <div class="hero-value ${left < 0 ? 'negative' : ''}"><small>BND</small><strong>${money(left)}</strong></div>
-      <p class="hero-description">After spending, upcoming payments, savings, and investments</p>
-      <p class="hero-note">${icon(upcoming.length ? 'clock' : 'check', 15)}${upcoming.length ? `Includes ${bnd(sum(upcoming))} reserved for upcoming payments` : 'No upcoming payments reserved this month'}</p>
+      <p class="hero-description">After spending, reserved payments, savings, and investments</p>
+      <p class="hero-note">${icon(unpaid.length ? 'clock' : 'check', 15)}${unpaid.length ? `Includes ${bnd(sum(unpaid))} reserved for unpaid bills and loans` : 'No unpaid bills or loans reserved this month'}</p>
     </section>
-    ${chart([...expenses, ...upcoming])}
+    ${chart(expenses)}
   </div>
   <div class="metrics">${metric('income', income)}${metric('expenses', expenses, 'Posted expenses')}${metric('savings', savings, 'Net savings')}${metric('investments', investments)}</div>
   <div class="overview-bottom">
     ${section('Recent activity', rows.length ? rowList(rows.slice(0, 5)) : empty('No activity this month', 'Add an entry to see it here.'), `<a class="text-button" href="#expenses">View expenses ${icon('arrow', 14)}</a>`)}
-    ${section('Upcoming payments', upcomingList(upcoming))}
+    ${section('Unpaid bills and loans', unpaidList(unpaid))}
   </div>`;
 }
 function detailStat(title, value) {
@@ -349,16 +349,14 @@ function renderIncome({ income }) {
     detailStat('Carry-over', bnd(carryOver)) + detailStat('Other income', bnd(total - salary - carryOver)),
     section('Income entries', income.length ? rowList(income) : empty('No income this month', 'Start with your salary. Add other income as it comes in.', 'income')));
 }
-function renderExpenses({ expenses, upcoming }) {
+function renderExpenses({ expenses }) {
   const match = (row) => filter === 'all' || row.kind === filter;
   const rows = expenses.filter(match);
-  const upcomingRows = upcoming.filter(match);
   const options = [['all', 'All categories'], ['expense', 'Everyday'], ['grocery', 'Groceries'], ['bill', 'Bills'], ['loan', 'Loans']];
   const select = `<select class="activity-filter" id="expense-filter" aria-label="Filter expenses">${options.map(([key, label]) =>
     `<option value="${key}" ${filter === key ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const posted = section('Expense history', rows.length ? rowList(rows) : empty('No expenses here yet', 'Logged spending will appear here for the selected month.'), select);
-  const scheduled = upcomingRows.length ? section('Scheduled this month', rowList(upcomingRows, { schedule: true, subtitle: 'Posts on due date' })) : '';
-  return detailPage('expense', detailStat('Posted expenses', bnd(sum(expenses))) + detailStat('Scheduled payments', bnd(sum(upcoming))), posted + scheduled);
+  return detailPage('expense', detailStat('Posted expenses', bnd(sum(expenses))), posted);
 }
 function renderGroceries({ expenses }) {
   const trips = expenses.filter(row => row.kind === 'grocery');
@@ -404,18 +402,22 @@ function addShoppingItem(form) {
   finishShoppingChange('Item added');
   document.getElementById('shopping-item')?.focus({ preventScroll: true });
 }
-function renderPayments(kind, { expenses, upcoming }) {
+function renderPayments(kind, { expenses, payments, unpaid }) {
   const posted = expenses.filter(row => row.kind === kind);
-  const due = upcoming.filter(row => row.kind === kind);
+  const due = unpaid.filter(row => row.kind === kind);
+  const monthly = new Map(payments.map(row => [row.scheduleId, row]));
   const plans = data.schedules.filter(schedule => schedule.kind === kind).map(schedule => {
+    const payment = monthly.get(schedule.id);
+    if (payment) return paymentRow(payment);
     const key = month < schedule.start.slice(0, 7) ? schedule.start.slice(0, 7) : month;
     const displayMonth = schedule.end && key > schedule.end.slice(0, 7) ? schedule.end.slice(0, 7) : key;
-    return { ...schedule, date: occurrence(schedule, displayMonth).date, subtitle: schedule.end ? 'Monthly · Ends ' + monthFormat.format(fromIso(schedule.end)) : 'Monthly payment' };
+    const subtitle = schedule.end ? 'Monthly · Ends ' + monthFormat.format(fromIso(schedule.end)) : 'Monthly payment';
+    return rowMarkup({ ...schedule, date: occurrence(schedule, displayMonth).date }, { schedule: true, unsigned: true, subtitle });
   });
   const planList = plans.length
-    ? `<div class="row-list">${plans.map(plan => rowMarkup(plan, { schedule: true, unsigned: true, subtitle: plan.subtitle })).join('')}</div>`
-    : empty(kind === 'bill' ? 'No monthly bills yet' : 'No loan plans yet', 'Monthly payments appear in Expenses automatically on their due dates.', kind);
-  return detailPage(kind, detailStat('Posted this month', bnd(sum(posted))) + detailStat('Still due this month', bnd(sum(due))),
+    ? `<div class="payment-list">${plans.join('')}</div>`
+    : empty(kind === 'bill' ? 'No monthly bills yet' : 'No loan plans yet', 'Tap Paid on a monthly payment to record it in Expenses.', kind);
+  return detailPage(kind, detailStat('Posted this month', bnd(sum(posted))) + detailStat('Unpaid this month', bnd(sum(due))),
     section(kind === 'bill' ? 'Monthly bills' : 'Loan plans', planList)
     + section(kind === 'bill' ? 'Bill history' : 'Loan payment history', posted.length ? rowList(posted) : empty('No payments this month', 'Posted payments for the selected month appear here.')));
 }
@@ -607,7 +609,6 @@ const renderPage = {
   calculator: renderCalculator
 };
 function render() {
-  postDuePayments();
   renderSidebar();
   renderMobileControls();
   main.innerHTML = renderPage[page](monthlyData(month));
@@ -681,10 +682,9 @@ function defaultEntryDate() {
 }
 function scheduleEditDefaults(schedule) {
   const todayKey = today().slice(0, 7);
-  const known = existingOccurrences();
   let firstKey = todayKey;
   let firstAllowed = today();
-  if (known.has(`${schedule.id}:${todayKey}`)) {
+  if (data.entries.some(row => row.id === `${schedule.id}:${todayKey}`)) {
     firstKey = shiftMonth(todayKey, 1);
     firstAllowed = firstKey + '-01';
   }
@@ -711,7 +711,7 @@ function entryFields(form) {
     if (form.elements.end && date.value) form.elements.end.min = date.value.slice(0, 7);
   }
   const note = form.querySelector('.posting-note');
-  if (note) note.textContent = monthly ? 'A payment will be added to Expenses every month on its due date.' : 'This bill will appear once in Expenses.';
+  if (note) note.textContent = monthly ? 'Tap Paid each month to add that payment to Expenses.' : 'This bill will appear once in Expenses.';
 }
 function openEntry(kind, row, schedule = false) {
   if (!types[kind]) return;
@@ -734,7 +734,7 @@ function openEntry(kind, row, schedule = false) {
   const end = (kind === 'loan' && (schedule || !edit))
     ? `<div class="end-field">${dateField('Last payment month (optional)', 'end', `max="2199-12" value="${row?.end?.slice(0, 7) || ''}"`, 'month')}</div>` : '';
   const freq = standaloneBill ? '<label>Bill frequency<select name="frequency"><option value="once">One-time</option><option value="monthly">Monthly</option></select></label>' : '';
-  const note = schedule ? '<p class="tiny-note">Changes apply to future payments.</p>' : (standaloneBill || (kind === 'loan' && !edit)) ? '<p class="tiny-note posting-note"></p>' : '';
+  const note = schedule ? '<p class="tiny-note">The new schedule starts on the next due date you choose.</p>' : (standaloneBill || (kind === 'loan' && !edit)) ? '<p class="tiny-note posting-note"></p>' : '';
   showDialog(edit ? `Edit ${types[kind][0].toLowerCase()}` : types[kind][1], `<form class="form" id="entry-form" data-kind="${kind}" data-id="${escapeHtml(row?.id)}" data-schedule="${schedule}" data-min-date="${dateHint.firstAllowed || ''}">
       ${name}${category}${freq}<div class="form-row">${amount}${dates}</div>${end}${lineItems}${note}
       <p class="form-error" role="alert" hidden></p>
@@ -837,7 +837,6 @@ function saveEntry(form) {
   const amount = amountText ? cents(amountText) : sum(items);
   if (!Number.isSafeInteger(amount) || amount <= 0) return formError(form, 'Enter an amount greater than zero.');
 
-  postDuePayments();
   if (isSchedule) {
     const end = fields.get('end');
     if (end && end < date.slice(0, 7)) return formError(form, 'Choose a last payment month on or after the first payment.');
@@ -1013,9 +1012,27 @@ document.addEventListener('click', event => {
       break;
     }
     case 'edit-schedule': {
-      postDuePayments();
       const row = data.schedules.find(entry => entry.id === id);
       if (row) openEntry(row.kind, row, true);
+      break;
+    }
+    case 'mark-paid': {
+      const row = paymentsForMonth(month).find(item => item.id === id && !item.payment);
+      if (!row) break;
+      const { payment, ...entry } = row;
+      if (inMonth(today(), entry.scheduleMonth)) entry.date = today();
+      data.entries.push(entry);
+      finishChange('Payment added to Expenses');
+      const undo = document.querySelector(`[data-action="undo-paid"][data-id="${CSS.escape(id)}"]`);
+      (undo || main).focus({ preventScroll: true });
+      break;
+    }
+    case 'undo-paid': {
+      const row = paymentsForMonth(month).find(item => item.id === id && item.payment);
+      if (!row) break;
+      data.entries = data.entries.filter(entry => entry.id !== id);
+      finishChange('Payment marked unpaid');
+      document.querySelector(`[data-action="mark-paid"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
       break;
     }
     case 'remove-entry':
@@ -1028,16 +1045,14 @@ document.addEventListener('click', event => {
           <div class="form-footer"><div class="form-actions"><button class="button primary" data-action="close">OK</button></div></div>`);
         break;
       }
-      if (row?.scheduleId && !data.skipped.includes(id)) data.skipped.push(id);
       data.entries = data.entries.filter(entry => entry.id !== id);
       finishChange('Entry deleted');
       break;
     }
     case 'remove-schedule':
-      askConfirmation('Stop recurring payments?', 'Future payments from this schedule will be removed from your budget.', 'confirm-schedule', 'Stop payments', id);
+      askConfirmation('Stop recurring payments?', 'This removes unpaid payments from this schedule.', 'confirm-schedule', 'Stop payments', id);
       break;
     case 'confirm-schedule':
-      postDuePayments();
       data.schedules = data.schedules.filter(schedule => schedule.id !== id);
       finishChange('Recurring payments stopped');
       break;

@@ -159,9 +159,16 @@ button.row-edit:hover strong { color: var(--neon); }
 .row-date { color: var(--muted); font-size: 12px; }
 .row-amount { text-align: right; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
 .row-amount.positive { color: var(--neon); }
-.upcoming { display: grid; gap: 8px; }
-.upcoming-row { display: grid; grid-template-columns: 39px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; padding: 9px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: #27273a; color: var(--text); }
-.upcoming-row:hover { border-color: #6d5364; background: var(--panel-raised); }
+.payment-list { display: grid; gap: 8px; }
+.payment-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: #27273a;
+}
+.payment-row:focus-within { border-color: #6d5364; }
+.payment-details { display: grid; grid-template-columns: 39px minmax(0, 1fr); gap: 9px; }
+.payment-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.payment-actions .button, .payment-actions .text-button { padding-inline: 9px; font-size: 13px; }
+.payment-actions .text-button { white-space: nowrap; }
 .date-tile { display: grid; text-align: center; justify-content: center; align-content: center; gap: 1px; min-height: 38px; border: 1px solid #554052; border-radius: 7px; color: var(--neon); background: #3c2e41; }
 .date-tile small { font-size: 8px; font-weight: 750; text-transform: uppercase; letter-spacing: .06em; }
 .date-tile strong { font-size: 15px; line-height: 1; }
@@ -468,6 +475,8 @@ button:disabled:hover { background-color: var(--panel); border-color: var(--line
   .goal-header { grid-template-columns: 45px minmax(0, 1fr) var(--phone-control-height); }
   .goal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .currency-row { min-height: var(--phone-control-height); }
+  .payment-actions { display: grid; justify-items: end; gap: 4px; }
+  .payment-actions .button { min-width: 64px; }
   .converter-foot .text-button { min-height: var(--phone-control-height); }
   .backup-content input[type="file"] { padding: 6px; }
   .backup-content input::file-selector-button { height: calc(var(--phone-control-height) - 14px); padding-block: 0; }
