@@ -106,22 +106,27 @@ function getPage() {
   const hash = location.hash.slice(1);
   return Object.hasOwn(pages, hash) ? hash : 'overview';
 }
-function emptyData() { return { entries: [], schedules: [], skipped: [], goals: [] }; }
-function withoutDemo({ entries, schedules, skipped, goals = [], demo }) {
-  if (!demo) return { entries, schedules, skipped, goals };
+function emptyData() { return { entries: [], schedules: [], skipped: [], goals: [], shoppingItems: [] }; }
+function withoutDemo({ entries, schedules, skipped, goals = [], shoppingItems = [], demo }) {
+  if (!demo) return { entries, schedules, skipped, goals, shoppingItems };
   const isSample = id => typeof id === 'string' && id.startsWith('sample-');
   return {
     entries: entries.filter(row => !isSample(row.id) && !isSample(row.goalId)),
     schedules: schedules.filter(row => !isSample(row.id)),
     skipped: skipped.filter(id => !isSample(id)),
-    goals: goals.filter(row => !isSample(row.id))
+    goals: goals.filter(row => !isSample(row.id)),
+    shoppingItems
   };
 }
 function readData() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     if (saved && Array.isArray(saved.entries) && Array.isArray(saved.schedules) && Array.isArray(saved.skipped)) {
-      const budget = withoutDemo({ ...saved, goals: Array.isArray(saved.goals) ? saved.goals : [] });
+      const budget = withoutDemo({
+        ...saved,
+        goals: Array.isArray(saved.goals) ? saved.goals : [],
+        shoppingItems: Array.isArray(saved.shoppingItems) ? saved.shoppingItems : []
+      });
       if (saved.demo) {
         try { localStorage.setItem(storageKey, JSON.stringify(budget)); } catch {}
       }
@@ -364,7 +369,40 @@ function renderGroceries({ expenses }) {
   }, new Map());
   const groups = Array.from(byDate, ([date, items]) => `<div class="activity-group"><h3 class="group-label">${dateLong.format(fromIso(date))}</h3>${rowList(items)}</div>`).join('');
   return detailPage('grocery', detailStat('Grocery spending', bnd(sum(trips))) + detailStat('Shopping trips', trips.length),
-    section('Shopping history', groups || empty('No grocery trips this month', 'Log a total or add individual items. Each trip also appears in Expenses.', 'grocery')));
+    renderShoppingList() + section('Shopping history', groups || empty('No grocery trips this month', 'Log a total or add individual items. Each trip also appears in Expenses.', 'grocery')));
+}
+function shoppingCount() {
+  const bought = data.shoppingItems.filter(item => item.bought).length;
+  return data.shoppingItems.length ? `${bought} of ${data.shoppingItems.length} bought` : '';
+}
+function renderShoppingList() {
+  const rows = data.shoppingItems.map(item => {
+    const id = escapeHtml(item.id);
+    const name = escapeHtml(item.name);
+    return `<li class="shopping-row">
+      <label class="shopping-item"><input type="checkbox" data-shopping-check="${id}" ${item.bought ? 'checked' : ''}><span>${name}</span></label>
+      <button class="icon-button" type="button" data-action="remove-shopping-item" data-id="${id}" aria-label="Remove ${name}">${icon('close', 17)}</button>
+    </li>`;
+  }).join('');
+  return section('Shopping list', `<form class="shopping-add" id="shopping-form">
+    <input name="item" id="shopping-item" type="text" aria-label="Shopping list item" placeholder="e.g. Rice, 2 kg" maxlength="100" required>
+    <button class="button primary" type="submit">${icon('plus', 16)}Add item</button>
+    <p class="form-error" role="alert" hidden></p>
+  </form>
+  ${rows ? `<ul class="shopping-list" role="list">${rows}</ul>` : '<p class="shopping-empty muted">Your shopping list is empty.</p>'}`,
+  `<p class="shopping-count muted" aria-live="polite">${shoppingCount()}</p>`);
+}
+function finishShoppingChange(message) {
+  const saved = persist();
+  render();
+  if (saved) announce(message);
+}
+function addShoppingItem(form) {
+  const name = form.elements.namedItem('item').value.trim();
+  if (!name) return formError(form, 'Enter an item to buy.');
+  data.shoppingItems.push({ id: uid(), name, bought: false });
+  finishShoppingChange('Item added');
+  document.getElementById('shopping-item')?.focus({ preventScroll: true });
 }
 function renderPayments(kind, { expenses, upcoming }) {
   const posted = expenses.filter(row => row.kind === kind);
@@ -863,8 +901,10 @@ function uniqueIds(rows) {
 }
 function validateBackup({ format, version, budget } = {}) {
   if (format !== 'baki' || version !== 1 || !budget) return null;
-  const { entries, schedules, skipped, goals, demo } = budget;
-  if (![entries, schedules, skipped, goals].every(Array.isArray) || ![entries, schedules, goals].every(uniqueIds)) return null;
+  const { entries, schedules, skipped, goals, shoppingItems = [], demo } = budget;
+  if (![entries, schedules, skipped, goals, shoppingItems].every(Array.isArray) ||
+      ![entries, schedules, goals, shoppingItems].every(uniqueIds)) return null;
+  if (!shoppingItems.every(item => typeof item.name === 'string' && item.name.trim() && typeof item.bought === 'boolean')) return null;
   if (!skipped.every(id => typeof id === 'string')) return null;
   const goalIds = new Set(goals.map(goal => goal.id));
   if (!goals.every(goal => typeof goal.name === 'string' && backupAmount(goal.target) &&
@@ -876,7 +916,7 @@ function validateBackup({ format, version, budget } = {}) {
     (row.items == null || (Array.isArray(row.items) &&
       row.items.every(item => item && typeof item.name === 'string' && backupAmount(item.amount)))))) return null;
   if (!goals.every(goal => goalHistoryIsValid(entries.filter(row => row.kind === 'saving' && row.goalId === goal.id)))) return null;
-  return withoutDemo({ entries, schedules, skipped, goals, demo });
+  return withoutDemo({ entries, schedules, skipped, goals, shoppingItems, demo });
 }
 async function reviewBackup(form) {
   const file = new FormData(form).get('backup');
@@ -885,7 +925,7 @@ async function reviewBackup(form) {
     if (!form.isConnected || !dialog.open) return;
     if (!restored) return formError(form, 'Choose a valid Baki backup file.');
     pendingBackup = restored;
-    askConfirmation('Replace the budget on this device?', `This backup contains ${restored.entries.length} entries, ${restored.schedules.length} payment schedules, and ${restored.goals.length} savings goals. Restoring it replaces the budget in this browser.`, 'restore-backup', 'Restore backup');
+    askConfirmation('Replace the budget on this device?', `This backup contains ${restored.entries.length} entries, ${restored.schedules.length} payment schedules, ${restored.goals.length} savings goals, and ${restored.shoppingItems.length} shopping list items. Restoring it replaces the budget in this browser.`, 'restore-backup', 'Restore backup');
   } catch {
     if (form.isConnected && dialog.open) formError(form, 'Could not open this file. Choose a Baki backup file.');
   }
@@ -935,6 +975,16 @@ document.addEventListener('click', event => {
       pendingBackup = undefined;
       finishChange('Budget restored', today().slice(0, 7));
       break;
+    case 'remove-shopping-item': {
+      const index = data.shoppingItems.findIndex(item => item.id === id);
+      if (index < 0) break;
+      data.shoppingItems.splice(index, 1);
+      finishShoppingChange('Item removed');
+      const items = document.querySelectorAll('.shopping-item input');
+      const next = items[Math.min(index, items.length - 1)] || document.querySelector('.shopping-add button');
+      next?.focus({ preventScroll: true });
+      break;
+    }
     case 'close': dialog.close(); break;
     case 'entry': openEntry(kind); break;
     case 'new-goal': openGoal(); break;
@@ -992,7 +1042,7 @@ document.addEventListener('click', event => {
       finishChange('Recurring payments stopped');
       break;
     case 'reset-budget':
-      askConfirmation('Reset your budget?', 'This deletes all entries, recurring payments, and savings goals saved in this browser.', 'confirm-reset', 'Delete all data');
+      askConfirmation('Reset your budget?', 'This deletes all entries, recurring payments, savings goals, and shopping list items saved in this browser.', 'confirm-reset', 'Delete all data');
       break;
     case 'confirm-reset':
       data = emptyData();
@@ -1020,6 +1070,14 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('change', event => {
   const input = event.target;
+  if (input.dataset.shoppingCheck) {
+    const item = data.shoppingItems.find(row => row.id === input.dataset.shoppingCheck);
+    if (item) {
+      item.bought = input.checked;
+      document.querySelector('.shopping-count').textContent = shoppingCount();
+      persist();
+    }
+  }
   if (input.matches('.date-control input')) syncDateValue(input);
   if (input.id === 'month-select') selectMonth(input.value, 'choose-month');
   if (input.id === 'expense-filter') {
@@ -1041,7 +1099,7 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('submit', event => {
-  const handlers = { 'entry-form': saveEntry, 'goal-form': saveGoal, 'saving-form': saveSavingsTransfer, 'backup-form': reviewBackup };
+  const handlers = { 'entry-form': saveEntry, 'goal-form': saveGoal, 'saving-form': saveSavingsTransfer, 'backup-form': reviewBackup, 'shopping-form': addShoppingItem };
   const handle = handlers[event.target.id];
   if (!handle) return;
   event.preventDefault();
