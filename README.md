@@ -1,5 +1,7 @@
 # Baki
 
+**[Open the live Baki app](https://hanifaliminshah.github.io/baki-budget/)**
+
 Baki is a personal budget app for Brunei dollars. It tracks income, everyday spending, grocery trips, bills, loan payments, investments, and savings goals. The dashboard reserves upcoming recurring payments when it calculates how much you have left that month.
 
 ## Use on a phone
