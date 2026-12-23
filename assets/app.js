@@ -1,0 +1,1108 @@
+'use strict';
+
+const icons = {
+  overview: '<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
+  income: '<path d="M5 19 19 5M8 5h11v11"/>',
+  expense: '<path d="M5 5l14 14M8 19h11V8"/>',
+  grocery: '<path d="M4 9h16l-2 11H6L4 9Zm4 0 4-6 4 6M9 13v3m6-3v3"/>',
+  bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6m-6 4h3"/>',
+  loan: '<path d="m3 9 9-6 9 6H3Zm2 11h14M8 10v6m4-6v6m4-6v6"/>',
+  investment: '<path d="M3 3v17h18M7 15l5-5 4 2 5-6m-4 0h4v4"/>',
+  saving: '<path d="M12 21v-9m0 4C7 16 4 13 4 8c5 0 8 2 8 7m0-2c0-5 3-8 8-8 0 5-3 8-8 8M8 21h8"/>',
+  edit: '<path d="m14 6 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Z"/>',
+  calculator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 5h.01m4 0h.01m4 0h.01m-8 4h.01m4 0h.01m4 0h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  previous: '<path d="m15 18-6-6 6-6"/>',
+  next: '<path d="m9 18 6-6-6-6"/>',
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  wallet: '<path d="M20 8V5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h15V8H5a2 2 0 0 1-2-2"/><path d="M20 12h-4a2 2 0 0 0 0 4h4m-4-2h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  repeat: '<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>',
+  local: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4m-4 4v2"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  backup: '<path d="M12 3v11m-4-4 4 4 4-4M5 14v6h14v-6"/>',
+  swap: '<path d="M4 7h16m-4-4 4 4-4 4m4 6H4m4-4-4 4 4 4"/>',
+  check: '<path d="m5 12 4 4L19 6"/>'
+};
+
+const pages = {
+  overview: ['Overview', 'overview', 'Your monthly budget at a glance.'],
+  income: ['Income', 'income', 'Salary, bonuses, and everything else you earn.'],
+  expenses: ['Expenses', 'expense', 'Everyday spending, grocery trips, bills, and loans.'],
+  groceries: ['Groceries', 'grocery', 'Your shopping trips, grouped by date.'],
+  bills: ['Bills', 'bill', 'One-time bills and automatic monthly payments.'],
+  loans: ['Loans', 'loan', 'Track your monthly loan payments.'],
+  savings: ['Savings', 'saving', 'Set money aside for the things you’re saving for.'],
+  investments: ['Investments', 'investment', 'Money you’ve set aside for investments.'],
+  calculator: ['Calculator', 'calculator', 'Do the maths and convert between currencies.']
+};
+const types = {
+  income: ['Income', 'Add income'],
+  expense: ['Expense', 'Add expense'],
+  grocery: ['Grocery trip', 'Log grocery trip'],
+  bill: ['Bill', 'Add bill'],
+  loan: ['Loan', 'Add loan'],
+  investment: ['Investment', 'Add investment']
+};
+const incomeTypes = ['Salary', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
+const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other'];
+const expenseGroups = [
+  ['Everyday', ['expense'], '#8b9bbb'],
+  ['Groceries', ['grocery'], '#9fbbaa'],
+  ['Bills', ['bill'], '#ecc099'],
+  ['Loans', ['loan'], '#b88888']
+];
+const moneyFormat = new Intl.NumberFormat('en-BN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const monthFormat = new Intl.DateTimeFormat('en-BN', { month: 'long', year: 'numeric' });
+const monthShort = new Intl.DateTimeFormat('en-BN', { month: 'short' });
+const dateShort = new Intl.DateTimeFormat('en-BN', { month: 'short', day: 'numeric' });
+const dateLong = new Intl.DateTimeFormat('en-BN', { month: 'short', day: 'numeric', year: 'numeric' });
+const storageKey = 'baki-budget-v1';
+const main = document.getElementById('main');
+const dialog = document.getElementById('dialog');
+const today = () => isoDate(new Date());
+const uid = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
+let data = readData();
+let page = getPage();
+let month = today().slice(0, 7);
+let filter = 'all';
+let menuOpen = false;
+let toastTimer;
+let dialogTrigger;
+let pendingBackup;
+let calc = { expression: '', result: 0, history: '', solved: false, error: '' };
+let exchange = { from: 'BND', to: 'MYR', amount: '1' };
+
+function icon(name, size = 19) {
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${icons[name] || ''}</svg>`;
+}
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+}
+function isoDate(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part, i) => String(part).padStart(i ? 2 : 4, '0')).join('-');
+}
+function fromIso(date) {
+  const [y, m, d = 1] = date.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function shiftMonth(key, step) {
+  const date = fromIso(key);
+  date.setMonth(date.getMonth() + step);
+  return isoDate(date).slice(0, 7);
+}
+function inMonth(date, key) { return date.slice(0, 7) === key; }
+function dateForDay(key, day) {
+  const date = fromIso(key);
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  return `${key}-${String(Math.min(last, day)).padStart(2, '0')}`;
+}
+function money(cents) { return moneyFormat.format(cents / 100); }
+function bnd(cents) { return `BND ${money(cents)}`; }
+function sum(rows) { return rows.reduce((total, row) => total + row.amount, 0); }
+function getPage() {
+  const hash = location.hash.slice(1);
+  return Object.hasOwn(pages, hash) ? hash : 'overview';
+}
+function emptyData() { return { demo: false, entries: [], schedules: [], skipped: [], goals: [] }; }
+function sampleData() {
+  const key = today().slice(0, 7);
+  const day = fromIso(today()).getDate();
+  const payDate = (offset) => dateForDay(key, Math.max(1, day - offset));
+  const examples = [
+    ['income', 'Monthly salary', 285000, payDate(19), 'Salary'],
+    ['income', 'Freelance design', 32500, payDate(7), 'Side hustle'],
+    ['grocery', 'Hua Ho', 8675, payDate(1), ''],
+    ['expense', 'Fuel', 4220, payDate(2), 'Transport'],
+    ['investment', 'Index fund', 22500, payDate(4), ''],
+    ['expense', 'Lunch', 1770, payDate(5), 'Dining'],
+    ['grocery', 'Supa Save', 5435, payDate(8), ''],
+    ['expense', 'Household supplies', 3725, payDate(13), 'Shopping'],
+    ['bill', 'Water bill', 1460, payDate(10), ''],
+    ['bill', 'Home insurance', 14250, payDate(17), '']
+  ];
+  return {
+    demo: true,
+    entries: [
+      ...examples.map(([kind, name, amount, date, category], i) => ({ id: 'sample-entry-' + i, kind, name, amount, date, category })),
+      { id: 'sample-trip-initial', kind: 'saving', goalId: 'sample-trip', amount: 43500, date: shiftMonth(key, -1) + '-15' },
+      { id: 'sample-trip-month', kind: 'saving', goalId: 'sample-trip', amount: 15000, date: payDate(3) },
+      { id: 'sample-emergency-initial', kind: 'saving', goalId: 'sample-emergency', amount: 87500, date: shiftMonth(key, -1) + '-18' }
+    ],
+    goals: [
+      { id: 'sample-trip', name: 'Tokyo trip', target: 140000, targetDate: shiftMonth(key, 7) + '-15' },
+      { id: 'sample-emergency', name: 'Emergency fund', target: 250000, targetDate: '' }
+    ],
+    schedules: [
+      { id: 'sample-home', kind: 'bill', name: 'House rent', amount: 62500, start: dateForDay(key, 1) },
+      { id: 'sample-net', kind: 'bill', name: 'Home internet', amount: 5890, start: dateForDay(key, Math.min(30, day + 1)) },
+      { id: 'sample-car', kind: 'loan', name: 'Car instalment', amount: 36500, start: dateForDay(key, Math.min(31, day + 4)), end: shiftMonth(key, 20) + '-01' }
+    ],
+    skipped: []
+  };
+}
+function readData() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved && Array.isArray(saved.entries) && Array.isArray(saved.schedules) && Array.isArray(saved.skipped)) {
+      return { ...saved, goals: Array.isArray(saved.goals) ? saved.goals : [] };
+    }
+  } catch {}
+  return sampleData();
+}
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(data));
+    return true;
+  } catch {
+    announce('Browser storage is unavailable. Changes last until this page is closed.');
+    return false;
+  }
+}
+
+function occurrence(schedule, key) {
+  if (key < schedule.start.slice(0, 7) || (schedule.end && key > schedule.end.slice(0, 7))) return null;
+  return {
+    id: `${schedule.id}:${key}`, scheduleId: schedule.id, scheduleMonth: key,
+    kind: schedule.kind, name: schedule.name, date: dateForDay(key, Number(schedule.start.slice(-2))),
+    amount: schedule.amount
+  };
+}
+function existingOccurrences() {
+  return new Set([...data.entries.map(entry => entry.id), ...data.skipped]);
+}
+function postDuePayments(asOf = today()) {
+  const current = asOf.slice(0, 7);
+  const known = existingOccurrences();
+  let changed = false;
+  for (const schedule of data.schedules) {
+    const last = schedule.end && schedule.end.slice(0, 7) < current ? schedule.end.slice(0, 7) : current;
+    for (let key = schedule.start.slice(0, 7); key <= last; key = shiftMonth(key, 1)) {
+      const row = occurrence(schedule, key);
+      if (row.date <= asOf && !known.has(row.id)) {
+        data.entries.push(row);
+        known.add(row.id);
+        changed = true;
+      }
+    }
+  }
+  if (changed) persist();
+}
+function monthlyData(key) {
+  const rows = data.entries.filter(entry => inMonth(entry.date, key)).sort((a, b) => b.date.localeCompare(a.date));
+  const income = rows.filter(row => row.kind === 'income');
+  const investments = rows.filter(row => row.kind === 'investment');
+  const savings = rows.filter(row => row.kind === 'saving');
+  const expenses = rows.filter(row => !['income', 'investment', 'saving'].includes(row.kind));
+  const known = existingOccurrences();
+  const upcoming = data.schedules.map(schedule => occurrence(schedule, key))
+    .filter(row => row && row.date > today() && !known.has(row.id)).sort((a, b) => a.date.localeCompare(b.date));
+  const left = sum(income) - sum(expenses) - sum(investments) - sum(upcoming) - sum(savings);
+  return { rows, income, investments, expenses, upcoming, savings, left };
+}
+function goalEntries(goalId) {
+  return data.entries.filter(row => row.kind === 'saving' && row.goalId === goalId);
+}
+function goalHistoryIsValid(entries) {
+  const daily = new Map();
+  for (const row of entries) daily.set(row.date, (daily.get(row.date) || 0) + row.amount);
+  let balance = 0;
+  for (const date of [...daily.keys()].sort()) {
+    balance += daily.get(date);
+    if (balance < 0) return false;
+  }
+  return true;
+}
+function entryName(row) {
+  if (row.kind === 'saving') return data.goals.find(goal => goal.id === row.goalId)?.name || 'Savings';
+  return row.name || (row.kind === 'grocery'
+    ? `Grocery trip · ${dateShort.format(fromIso(row.date))}`
+    : row.category || types[row.kind][0]);
+}
+function entryCategory(row) {
+  if (row.kind === 'saving') return row.amount < 0 ? 'Savings withdrawal' : 'Savings contribution';
+  if (row.kind === 'grocery') return row.items?.length ? `Groceries · ${row.items.length} ${row.items.length === 1 ? 'item' : 'items'}` : 'Groceries';
+  if (row.scheduleId) return row.kind === 'loan' ? 'Monthly loan' : 'Monthly bill';
+  if (row.kind === 'bill') return 'One-time bill';
+  return row.category || types[row.kind][0];
+}
+function setMenu(open) {
+  menuOpen = open;
+  document.getElementById('sidebar').classList.toggle('open', menuOpen);
+  document.body.classList.toggle('menu-open', menuOpen);
+  document.querySelector('.scrim').hidden = !menuOpen;
+  document.querySelectorAll('[aria-controls="sidebar"]').forEach(button => button.setAttribute('aria-expanded', String(menuOpen)));
+  if (menuOpen) document.querySelector('.nav-link[aria-current="page"]')?.focus();
+}
+function focusMenuButton() {
+  const control = Array.from(document.querySelectorAll('[aria-controls="sidebar"]')).find(button => button.getClientRects().length);
+  control?.focus();
+}
+function renderSidebar() {
+  const link = (key) => `<a class="nav-link" href="#${key}" ${page === key ? 'aria-current="page"' : ''}>${icon(pages[key][1])}${pages[key][0]}</a>`;
+  document.getElementById('navigation').innerHTML =
+    `<div class="nav-group">${Object.keys(pages).slice(0, -1).map(link).join('')}</div><div class="nav-group">${link('calculator')}</div>`;
+  document.getElementById('sidebar-footer').innerHTML = (data.demo
+    ? `<div class="local-note"><span class="mini-icon">${icon('wallet', 16)}</span><div><strong>Demo data</strong><button data-action="fresh">Start fresh</button></div></div>`
+    : `<div class="local-note"><span class="mini-icon">${icon('local', 16)}</span><div><strong>On this device</strong><small>Saved in this browser</small></div></div>`)
+    + `<button class="backup-button" data-action="backup">${icon('backup', 17)}Backup &amp; restore</button>`;
+  document.querySelector('.sidebar-dismiss').innerHTML = icon('close', 19);
+}
+function renderMobileControls() {
+  const links = [['overview', 'Home'], ['expenses', 'Expenses'], ['groceries', 'Groceries'], ['savings', 'Savings']];
+  document.getElementById('mobile-navigation').innerHTML = links.map(([key, label]) =>
+    `<a href="#${key}" ${key === page ? 'aria-current="page"' : ''}>${icon(pages[key][1], 19)}<span>${label}</span></a>`).join('') +
+    `<button data-action="menu" aria-label="More budget sections" aria-controls="sidebar" aria-expanded="${menuOpen}">${icon('menu', 19)}<span>More</span></button>`;
+  document.querySelector('.quick-add').innerHTML = icon('plus', 26);
+}
+function actionButton(action, label, kind = '', primary = true) {
+  return `<button class="button${primary ? ' primary' : ''}" data-action="${action}" ${kind ? `data-kind="${kind}"` : ''}>${icon('plus', 17)}${label}</button>`;
+}
+function monthControl() {
+  return `<div class="month-control">
+    <button class="icon-button" data-action="previous-month" aria-label="Previous month">${icon('previous', 16)}</button>
+    <button class="month-label" type="button" data-action="choose-month" aria-expanded="false">${icon('calendar', 15)}${monthFormat.format(fromIso(month))}</button>
+    <button class="icon-button" data-action="next-month" aria-label="Next month">${icon('next', 16)}</button>
+    <div class="month-popover" hidden><label>Go to month<input type="month" id="month-select" value="${month}" min="1900-01" max="2199-12"></label></div>
+  </div>`;
+}
+function header(action = '') {
+  const [title, , description] = pages[page];
+  return `<header class="page-header">
+    <div class="header-title">
+      <button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="${menuOpen}">${icon('menu')}</button>
+      <div><h1>${title}</h1><p class="page-subtitle">${description}</p></div>
+    </div>
+    ${page === 'calculator' ? '' : `<div class="header-actions">${monthControl()}${action}</div>`}
+  </header>`;
+}
+function empty(title, description, kind) {
+  return `<div class="empty"><strong>${title}</strong><p>${description}</p>
+    ${kind ? `<button class="text-button" data-action="entry" data-kind="${kind}">${icon('plus', 15)}${types[kind][1]}</button>` : ''}</div>`;
+}
+function section(title, content, end = '') {
+  return `<section class="card panel"><div class="panel-header"><h2>${title}</h2>${end}</div>${content}</section>`;
+}
+function rowMarkup(row, opts = {}) {
+  const increase = row.kind === 'saving' ? (opts.goal ? row.amount > 0 : row.amount < 0) : row.kind === 'income';
+  const sign = increase ? '+' : '−';
+  const amount = Math.abs(row.amount);
+  const name = escapeHtml(entryName(row));
+  const label = `<span class="mini-icon ${row.kind}">${icon(row.kind, 16)}</span><span class="row-title"><strong>${name}</strong><small>${escapeHtml(opts.subtitle || entryCategory(row))}</small></span>`;
+  const target = opts.schedule ? row.scheduleId || row.id : row.id;
+  return `<div class="data-row">
+    <button class="row-edit" type="button" aria-label="Edit ${name}" data-action="${opts.schedule ? 'edit-schedule' : 'edit'}" data-id="${escapeHtml(target)}">${label}</button>
+    <time class="row-date" datetime="${row.date}">${dateShort.format(fromIso(row.date))}</time>
+    <span class="row-amount ${increase ? 'positive' : ''}" aria-label="${opts.unsigned ? '' : sign}${bnd(amount)}">${opts.unsigned ? '' : sign}$${money(amount)}</span>
+  </div>`;
+}
+function rowList(rows, opts) {
+  return `<div class="row-list">${rows.map(row => rowMarkup(row, opts)).join('')}</div>`;
+}
+function chart(expenses) {
+  const total = sum(expenses);
+  let cursor = 0;
+  const segments = expenseGroups.map(([label, kinds, color]) => {
+    const amount = sum(expenses.filter(entry => kinds.includes(entry.kind)));
+    const fraction = total ? 100 * amount / total : 0;
+    const start = cursor;
+    cursor += fraction;
+    return { label, color, amount, start, end: cursor };
+  });
+  const stops = total ? segments.filter(s => s.amount > 0).map(s => `${s.color} ${s.start.toFixed(4)}% ${s.end.toFixed(4)}%`).join(',') : '';
+  return section('Spending breakdown', `<div class="chart-body">
+    <div class="donut" style="background:${stops ? 'conic-gradient(' + stops + ')' : '#25334b'}">
+      <div class="donut-inner"><small>Total</small><strong>$${money(total)}</strong></div>
+    </div>
+    <ul class="legend" aria-label="Spending by category">${segments.map(({ label, color, amount }) =>
+      `<li><span class="legend-dot" style="background:${color}"></span><span class="legend-label">${label}</span><span class="legend-value">$${money(amount)}</span></li>`).join('')}</ul>
+  </div>`);
+}
+function metric(key, rows, label) {
+  const [title, symbol] = pages[key];
+  return `<a class="card metric" href="#${key}"><span class="mini-icon ${symbol}">${icon(symbol)}</span>
+    <span><span class="metric-label">${label || title}</span><strong class="metric-value">$${money(sum(rows))}</strong></span><span class="metric-arrow">${icon('next', 15)}</span></a>`;
+}
+function upcomingList(upcoming) {
+  if (!upcoming.length) return empty('You’re all caught up', 'Any remaining monthly payments will appear here.');
+  return `<div class="upcoming">${upcoming.map(row => {
+    const date = fromIso(row.date);
+    return `<button class="upcoming-row" data-action="edit-schedule" data-id="${escapeHtml(row.scheduleId)}">
+      <span class="date-tile"><small>${monthShort.format(date)}</small><strong>${date.getDate()}</strong></span>
+      <span class="row-title"><strong>${escapeHtml(row.name)}</strong><small>${entryCategory(row)}</small></span>
+      <span class="row-amount">$${money(row.amount)}</span>
+    </button>`;
+  }).join('')}</div><p class="upcoming-total"><span>Still due this month</span><strong>${bnd(sum(upcoming))}</strong></p>`;
+}
+function renderOverview({ rows, income, investments, expenses, upcoming, savings, left }) {
+  return header(actionButton('add', 'Add entry')) + `<div class="overview-top">
+    <section class="card hero">
+      <h2 class="hero-title">${icon('wallet', 18)}Money left this month</h2>
+      <div class="hero-value ${left < 0 ? 'negative' : ''}"><small>BND</small><strong>${money(left)}</strong></div>
+      <p class="hero-description">After spending, upcoming payments, savings, and investments</p>
+      <p class="hero-note">${icon(upcoming.length ? 'clock' : 'check', 15)}${upcoming.length ? `Includes ${bnd(sum(upcoming))} reserved for upcoming payments` : 'No upcoming payments reserved this month'}</p>
+    </section>
+    ${chart([...expenses, ...upcoming])}
+  </div>
+  <div class="metrics">${metric('income', income)}${metric('expenses', expenses, 'Posted expenses')}${metric('savings', savings, 'Net savings')}${metric('investments', investments)}</div>
+  <div class="overview-bottom">
+    ${section('Recent activity', rows.length ? rowList(rows.slice(0, 5)) : empty('No activity this month', 'Add an entry to see it here.'), `<a class="text-button" href="#expenses">View expenses ${icon('arrow', 14)}</a>`)}
+    ${section('Upcoming payments', upcomingList(upcoming))}
+  </div>`;
+}
+function detailStat(title, value) {
+  return `<div class="detail-stat"><span>${title}</span><strong>${value}</strong></div>`;
+}
+function detailPage(key, statistics, content) {
+  return header(actionButton('entry', types[key][1], key))
+    + `<div class="card detail-strip">${statistics}</div><div class="detail-stack">${content}</div>`;
+}
+function renderIncome({ income }) {
+  const salary = sum(income.filter(row => row.category === 'Salary'));
+  return detailPage('income', detailStat('Total income', bnd(sum(income))) + detailStat('Salary', bnd(salary)) + detailStat('Other income', bnd(sum(income) - salary)),
+    section('Income entries', income.length ? rowList(income) : empty('No income this month', 'Start with your salary. Add other income as it comes in.', 'income')));
+}
+function renderExpenses({ expenses, upcoming }) {
+  const match = (row) => filter === 'all' || row.kind === filter;
+  const rows = expenses.filter(match);
+  const upcomingRows = upcoming.filter(match);
+  const options = [['all', 'All categories'], ['expense', 'Everyday'], ['grocery', 'Groceries'], ['bill', 'Bills'], ['loan', 'Loans']];
+  const select = `<select class="activity-filter" id="expense-filter" aria-label="Filter expenses">${options.map(([key, label]) =>
+    `<option value="${key}" ${filter === key ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  const posted = section('Expense history', rows.length ? rowList(rows) : empty('No expenses here yet', 'Logged spending will appear here for the selected month.'), select);
+  const scheduled = upcomingRows.length ? section('Scheduled this month', rowList(upcomingRows, { schedule: true, subtitle: 'Posts on due date' })) : '';
+  return detailPage('expense', detailStat('Posted expenses', bnd(sum(expenses))) + detailStat('Scheduled payments', bnd(sum(upcoming))), posted + scheduled);
+}
+function renderGroceries({ expenses }) {
+  const trips = expenses.filter(row => row.kind === 'grocery');
+  const byDate = Map.groupBy ? Map.groupBy(trips, trip => trip.date) : trips.reduce((groups, trip) => {
+    if (!groups.has(trip.date)) groups.set(trip.date, []);
+    groups.get(trip.date).push(trip);
+    return groups;
+  }, new Map());
+  const groups = Array.from(byDate, ([date, items]) => `<div class="activity-group"><h3 class="group-label">${dateLong.format(fromIso(date))}</h3>${rowList(items)}</div>`).join('');
+  return detailPage('grocery', detailStat('Grocery spending', bnd(sum(trips))) + detailStat('Shopping trips', trips.length),
+    section('Shopping history', groups || empty('No grocery trips this month', 'Log a total or add individual items. Each trip also appears in Expenses.', 'grocery')));
+}
+function renderPayments(kind, { expenses, upcoming }) {
+  const posted = expenses.filter(row => row.kind === kind);
+  const due = upcoming.filter(row => row.kind === kind);
+  const plans = data.schedules.filter(schedule => schedule.kind === kind).map(schedule => {
+    const key = month < schedule.start.slice(0, 7) ? schedule.start.slice(0, 7) : month;
+    const displayMonth = schedule.end && key > schedule.end.slice(0, 7) ? schedule.end.slice(0, 7) : key;
+    return { ...schedule, date: occurrence(schedule, displayMonth).date, subtitle: schedule.end ? 'Monthly · Ends ' + monthFormat.format(fromIso(schedule.end)) : 'Monthly payment' };
+  });
+  const planList = plans.length
+    ? `<div class="row-list">${plans.map(plan => rowMarkup(plan, { schedule: true, unsigned: true, subtitle: plan.subtitle })).join('')}</div>`
+    : empty(kind === 'bill' ? 'No monthly bills yet' : 'No loan plans yet', 'Monthly payments appear in Expenses automatically on their due dates.', kind);
+  return detailPage(kind, detailStat('Posted this month', bnd(sum(posted))) + detailStat('Still due this month', bnd(sum(due))),
+    section(kind === 'bill' ? 'Monthly bills' : 'Loan plans', planList)
+    + section(kind === 'bill' ? 'Bill history' : 'Loan payment history', posted.length ? rowList(posted) : empty('No payments this month', 'Posted payments for the selected month appear here.')));
+}
+function renderInvestments({ investments }) {
+  return detailPage('investment', detailStat('Contributed this month', bnd(sum(investments))),
+    section('Contributions', investments.length ? rowList(investments) : empty('No contributions this month', 'Log money you’ve put into an investment.', 'investment')));
+}
+function goalCard(goal) {
+  const saved = sum(goalEntries(goal.id));
+  const percent = Math.min(100, Math.floor(100 * saved / goal.target));
+  const name = escapeHtml(goal.name);
+  const id = escapeHtml(goal.id);
+  return `<article class="card goal-card">
+    <div class="goal-header">
+      <span class="mini-icon saving">${icon('saving', 22)}</span>
+      <div class="goal-title"><h3>${name}</h3>${goal.targetDate ? `<p>Target date · ${dateLong.format(fromIso(goal.targetDate))}</p>` : ''}</div>
+      <button class="icon-button" data-action="edit-goal" data-id="${id}" aria-label="Edit goal: ${name}">${icon('edit', 17)}</button>
+    </div>
+    <p class="goal-amount"><strong>${bnd(saved)}</strong><span>of ${bnd(goal.target)}</span></p>
+    <progress value="${percent}" max="100" aria-label="${name} savings progress"></progress>
+    <p class="goal-status"><span>${saved >= goal.target ? 'Goal reached' : bnd(goal.target - saved) + ' to go'}</span><strong>${percent}%</strong></p>
+    <div class="goal-actions">
+      <button class="button primary" data-action="save-money" data-id="${id}" aria-label="Add money to ${name}">${icon('plus', 15)}Add money</button>
+      <button class="button" data-action="withdraw-money" data-id="${id}" aria-label="Withdraw from ${name}" ${saved === 0 ? 'disabled' : ''}>Withdraw</button>
+    </div>
+  </article>`;
+}
+function renderSavings({ savings }) {
+  const total = sum(data.entries.filter(row => row.kind === 'saving'));
+  const emptyGoals = `<section class="card savings-empty"><span class="mini-icon saving">${icon('saving', 25)}</span>
+    ${empty('Create your first savings goal', 'Give it a name and target amount, then add money as you save.')}</section>`;
+  const goals = data.goals.length
+    ? `<section class="goals-section"><h2>Your goals</h2><div class="goal-grid">${data.goals.map(goalCard).join('')}</div></section>`
+    : emptyGoals;
+  return header(actionButton('new-goal', 'New goal')) +
+    `<div class="card detail-strip savings-strip">${detailStat('Total set aside', bnd(total))}${detailStat('Net saved this month', bnd(sum(savings)))}</div>
+    <div class="detail-stack">${goals}${section('Savings activity', savings.length ? rowList(savings, { goal: true }) : empty('No savings activity this month', 'Money added to or withdrawn from your goals appears here.'))}</div>`;
+}
+
+const rates = { BND: 1, MYR: 3.1, IDR: 12950 };
+function currencies(selected) {
+  return Object.keys(rates).map(code => `<option ${code === selected ? 'selected' : ''}>${code}</option>`).join('');
+}
+function prettyExpression(value) {
+  return value.replace(/[*/-]/g, token => ({ '*': '×', '/': '÷', '-': '−' })[token]);
+}
+function formattedResult(value) {
+  if (value !== 0 && (Math.abs(value) < 1e-10 || Math.abs(value) >= 1e14)) return value.toExponential();
+  return new Intl.NumberFormat('en-BN', { maximumFractionDigits: 10 }).format(Object.is(value, -0) ? 0 : value);
+}
+function calculate(expression) {
+  const terms = expression.match(/\d*\.?\d+(?:[eE][+-]?\d+)?|[+*/%\-]/g) || [];
+  if (!terms.length || terms.join('') !== expression) throw new Error('Complete the calculation first.');
+  let index = 0;
+  function operand() {
+    const negative = terms[index] === '-';
+    if (negative) index++;
+    const token = terms[index++];
+    if (!token || !/^\.?\d/.test(token)) throw new Error('Complete the calculation first.');
+    const value = Number(token) * (negative ? -1 : 1);
+    if (terms[index] === '%') {
+      index++;
+      return value / 100;
+    }
+    return value;
+  }
+  function product() {
+    let result = operand();
+    while (['*', '/'].includes(terms[index])) {
+      const operator = terms[index++];
+      const right = operand();
+      if (operator === '/' && right === 0) throw new Error('Cannot divide by zero.');
+      result = operator === '*' ? result * right : result / right;
+    }
+    return result;
+  }
+  let result = product();
+  while (['+', '-'].includes(terms[index])) {
+    const operator = terms[index++];
+    const right = product();
+    result = operator === '+' ? result + right : result - right;
+  }
+  if (index !== terms.length || !Number.isFinite(result)) throw new Error('This calculation is out of range.');
+  return Number(result.toPrecision(12));
+}
+function updateCalc() {
+  const expression = document.querySelector('.calc-expression');
+  if (!expression) return;
+  expression.textContent = calc.error || (calc.solved ? prettyExpression(calc.history) + ' =' : ' ');
+  document.getElementById('calc-result').textContent = calc.solved ? formattedResult(calc.result) : prettyExpression(calc.expression || '0');
+}
+function pressKey(key) {
+  calc.error = '';
+  const operators = ['+', '-', '*', '/'];
+  if (key === 'clear') {
+    calc = { expression: '', result: 0, history: '', solved: false, error: '' };
+  } else if (key === '=') {
+    if (calc.expression && !calc.solved) {
+      try {
+        const clean = calc.expression.replace(/\.(?=[+*/%\-]|$)/g, '.0');
+        calc.result = calculate(clean);
+        calc.history = calc.expression;
+        calc.expression = String(calc.result);
+        calc.solved = true;
+      } catch (error) {
+        calc.error = error.message;
+      }
+    }
+  } else if (key === 'backspace') {
+    calc.expression = calc.expression.slice(0, -1);
+    calc.solved = false;
+  } else if (calc.expression.length < 58) {
+    if (calc.solved && !operators.includes(key) && key !== '%') calc.expression = '';
+    calc.solved = false;
+    const expression = calc.expression;
+    const current = expression.match(/\d*\.?\d*(?:e[+-]\d+)?$/i)?.[0] || '';
+    const last = expression.at(-1);
+    if (operators.includes(key)) {
+      if (!last && key === '-') calc.expression = '-';
+      else if (operators.includes(last) && expression.length > 1) calc.expression = expression.slice(0, -1) + key;
+      else if (last && !operators.includes(last)) calc.expression += key;
+    } else if (key === '%' && current && /\d/.test(current)) {
+      calc.expression += '%';
+    } else if (/^\d$/.test(key) && last !== '%') {
+      calc.expression = current === '0' ? expression.slice(0, -1) + key : expression + key;
+    } else if (key === '.' && last !== '%' && !current.includes('.') && !current.includes('e')) {
+      calc.expression += current ? '.' : '0.';
+    }
+  }
+  updateCalc();
+}
+function keypad() {
+  const keys = [
+    ['clear', 'AC', 'Clear'], ['backspace', '⌫', 'Delete last digit'], ['%', '%', 'Percent'], ['/', '÷', 'Divide'],
+    ['7', '7'], ['8', '8'], ['9', '9'], ['*', '×', 'Multiply'],
+    ['4', '4'], ['5', '5'], ['6', '6'], ['-', '−', 'Subtract'],
+    ['1', '1'], ['2', '2'], ['3', '3'], ['+', '+', 'Add'],
+    ['0', '0', 'Zero'], ['.', '.', 'Decimal point'], ['=', '=', 'Equals']
+  ];
+  return keys.map(([key, label, title]) => `<button class="button ${key === '=' ? 'primary' : title && key !== '0' && key !== '.' ? 'operator' : ''} ${key === '0' ? 'wide' : ''}" data-action="calc" data-key="${key}" ${title ? `aria-label="${title}"` : ''}>${label}</button>`).join('');
+}
+function renderCalculator() {
+  return header() + `<div class="calculator">
+    <section class="card panel" aria-label="Calculator keypad">
+      <div class="calc-display" tabindex="0" aria-label="Calculator display"><div class="calc-expression"></div><output id="calc-result" aria-live="polite">0</output></div>
+      <div class="keypad">${keypad()}</div>
+    </section>
+    ${section('Currency converter', `<div class="converter">
+      <div><label>From<select id="currency-from">${currencies(exchange.from)}</select></label>
+      <input aria-label="Amount to convert" id="currency-amount" type="number" step="any" inputmode="decimal" value="${escapeHtml(exchange.amount)}"></div>
+      <button class="icon-button" data-action="swap" aria-label="Swap currencies">${icon('swap')}</button>
+      <div><label>To<select id="currency-to">${currencies(exchange.to)}</select></label>
+      <output id="currency-result" aria-label="Converted amount" for="currency-amount currency-from currency-to"></output></div>
+      </div><div class="converter-foot"><button class="text-button" data-action="use-result">Use calculator result ${icon('arrow', 14)}</button><p id="exchange-rate" class="tiny-note"></p></div>`)}
+  </div>`;
+}
+function exchangeFormat(value, code) {
+  const digits = code === 'IDR' ? 0 : 2;
+  return new Intl.NumberFormat('en-BN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+function updateExchange() {
+  const ratio = rates[exchange.to] / rates[exchange.from];
+  const result = document.getElementById('currency-result');
+  if (!result) return;
+  const value = Number(exchange.amount) * ratio;
+  result.textContent = exchange.amount && Number.isFinite(value) ? exchangeFormat(value, exchange.to) : '—';
+  const readableRate = new Intl.NumberFormat('en-BN', { maximumSignificantDigits: 5 }).format(ratio);
+  document.getElementById('exchange-rate').textContent = `Approx. 1 ${exchange.from} = ${readableRate} ${exchange.to} · fixed rates`;
+}
+
+const renderPage = {
+  overview: renderOverview,
+  income: renderIncome,
+  expenses: renderExpenses,
+  groceries: renderGroceries,
+  bills: (summary) => renderPayments('bill', summary),
+  loans: (summary) => renderPayments('loan', summary),
+  savings: renderSavings,
+  investments: renderInvestments,
+  calculator: renderCalculator
+};
+function render() {
+  postDuePayments();
+  renderSidebar();
+  renderMobileControls();
+  main.innerHTML = renderPage[page](monthlyData(month));
+  if (page === 'calculator') {
+    updateCalc();
+    updateExchange();
+  }
+}
+function selectMonth(key, action) {
+  if (!/^\d{4}-\d{2}$/.test(key) || key < '1900-01' || key > '2199-12') return;
+  month = key;
+  render();
+  document.querySelector(`[data-action="${action}"]`)?.focus();
+}
+function announce(message) {
+  const element = document.getElementById('toast');
+  clearTimeout(toastTimer);
+  element.textContent = message;
+  toastTimer = setTimeout(() => { element.textContent = ''; }, 4200);
+}
+function showDialog(title, content) {
+  const open = dialog.open;
+  if (!open) dialogTrigger = document.activeElement;
+  dialog.innerHTML = `<div class="dialog-top"><h2 id="dialog-title">${title}</h2><button class="icon-button" type="button" data-action="close" aria-label="Close dialog">${icon('close')}</button></div>${content}`;
+  if (!open) dialog.showModal();
+  (dialog.querySelector('[autofocus]') || dialog.querySelector('input, select, .entry-choice') || dialog.querySelector('button'))?.focus();
+}
+function openAdd() {
+  showDialog('Add entry', `<div class="entry-options">${Object.entries(types).map(([kind, [label]]) =>
+    `<button class="button entry-choice" data-action="entry" data-kind="${kind}"><span class="mini-icon ${kind}">${icon(kind, 16)}</span>${label}</button>`).join('')}
+    <button class="button entry-choice" data-action="savings-entry"><span class="mini-icon saving">${icon('saving', 16)}</span>Savings</button></div>`);
+}
+function openQuickAdd() {
+  showDialog('Quick add', `<div class="quick-options">
+    <button class="button entry-choice" data-action="entry" data-kind="expense"><span class="mini-icon expense">${icon('expense', 17)}</span>Add expense</button>
+    <button class="button entry-choice" data-action="entry" data-kind="income"><span class="mini-icon income">${icon('income', 17)}</span>Add income</button>
+  </div>`);
+}
+function getOptions(options, selected) {
+  return options.map(value => `<option ${selected === value ? 'selected' : ''}>${value}</option>`).join('');
+}
+function field(label, name, attrs) {
+  return `<label>${label}<input name="${name}" ${attrs}></label>`;
+}
+function defaultEntryDate() {
+  return inMonth(today(), month) ? today() : month + '-01';
+}
+function scheduleEditDefaults(schedule) {
+  const todayKey = today().slice(0, 7);
+  const known = existingOccurrences();
+  let firstKey = todayKey;
+  let firstAllowed = today();
+  if (known.has(`${schedule.id}:${todayKey}`)) {
+    firstKey = shiftMonth(todayKey, 1);
+    firstAllowed = firstKey + '-01';
+  }
+  let key = firstKey < schedule.start.slice(0, 7) ? schedule.start.slice(0, 7) : firstKey;
+  let date = dateForDay(key, Number(schedule.start.slice(-2)));
+  if (date < firstAllowed) date = dateForDay(shiftMonth(key, 1), Number(schedule.start.slice(-2)));
+  return { date, firstAllowed };
+}
+function tripItem(item = {}) {
+  return `<div class="trip-item">
+    ${field('Item', 'item-name', `type="text" maxlength="80" placeholder="e.g. Eggs" value="${escapeHtml(item.name)}"`)}
+    ${field('Price (BND)', 'item-price', `type="number" inputmode="decimal" min="0.01" max="999999.99" step="0.01" placeholder="0.00" value="${item.amount ? (item.amount / 100).toFixed(2) : ''}"`)}
+    <button class="icon-button" type="button" data-action="remove-item" aria-label="Remove item">${icon('close', 15)}</button></div>`;
+}
+function entryFields(form) {
+  const kind = form.dataset.kind;
+  const monthly = form.dataset.schedule === 'true' || form.elements.frequency?.value === 'monthly';
+  const date = form.elements.date;
+  form.querySelector('.date-label').textContent = monthly ? (form.dataset.id ? 'Next due date' : 'First due date') : kind === 'grocery' ? 'Trip date' : 'Date';
+  date.min = form.dataset.minDate || '1900-01-01';
+  const endField = form.querySelector('.end-field');
+  if (endField) {
+    endField.hidden = !monthly;
+    if (form.elements.end && date.value) form.elements.end.min = date.value.slice(0, 7);
+  }
+  const note = form.querySelector('.posting-note');
+  if (note) note.textContent = monthly ? 'A payment will be added to Expenses every month on its due date.' : 'This bill will appear once in Expenses.';
+}
+function openEntry(kind, row, schedule = false) {
+  if (!types[kind]) return;
+  const edit = Boolean(row);
+  const standaloneBill = kind === 'bill' && !edit;
+  const nameLabel = {
+    income: 'Name (optional)', grocery: 'Store name (optional)', bill: 'Bill name',
+    loan: 'Loan name', expense: 'Expense name', investment: 'Investment name'
+  }[kind];
+  const placeholder = { income: 'e.g. Monthly salary', grocery: 'e.g. Hua Ho', bill: 'e.g. Home internet', loan: 'e.g. Car instalment', expense: 'e.g. Fuel', investment: 'e.g. Index fund' }[kind];
+  const optional = kind === 'grocery' || kind === 'income';
+  const dateHint = schedule ? scheduleEditDefaults(row) : { date: row?.date || defaultEntryDate() };
+  const category = kind === 'income' || kind === 'expense'
+    ? `<label>${kind === 'income' ? 'Income type' : 'Category'}<select name="category">${getOptions(kind === 'income' ? incomeTypes : expenseTypes, row?.category)}</select></label>` : '';
+  const lineItems = kind === 'grocery' ? `<details class="trip-details" ${row?.items?.length ? 'open' : ''}><summary>Add individual items (optional)</summary><div class="trip-items">${(row?.items?.length ? row.items : [{}]).map(tripItem).join('')}</div><button class="text-button" type="button" data-action="add-item">${icon('plus', 15)}Add item</button><p class="tiny-note">If you leave the trip total blank, the app adds up the item prices.</p></details>` : '';
+  const name = field(nameLabel, 'name', `type="text" maxlength="90" placeholder="${placeholder}" value="${escapeHtml(row?.name)}" ${optional ? '' : 'required'} autofocus`);
+  const amount = field(kind === 'grocery' ? 'Trip total (BND)' : 'Amount (BND)', 'amount',
+    `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row?.amount ? (row.amount / 100).toFixed(2) : ''}" ${kind === 'grocery' ? '' : 'required'}`);
+  const dates = `<label><span class="date-label">Date</span><input name="date" type="date" min="1900-01-01" max="2199-12-31" required value="${dateHint.date}"></label>`;
+  const end = (kind === 'loan' && (schedule || !edit))
+    ? `<div class="end-field">${field('Last payment month (optional)', 'end', `type="month" max="2199-12" value="${row?.end?.slice(0, 7) || ''}"`)}</div>` : '';
+  const freq = standaloneBill ? '<label>Bill frequency<select name="frequency"><option value="once">One-time</option><option value="monthly">Monthly</option></select></label>' : '';
+  const note = schedule ? '<p class="tiny-note">Changes apply to future payments.</p>' : (standaloneBill || (kind === 'loan' && !edit)) ? '<p class="tiny-note posting-note"></p>' : '';
+  showDialog(edit ? `Edit ${types[kind][0].toLowerCase()}` : types[kind][1], `<form class="form" id="entry-form" data-kind="${kind}" data-id="${escapeHtml(row?.id)}" data-schedule="${schedule}" data-min-date="${dateHint.firstAllowed || ''}">
+      ${name}${category}${freq}<div class="form-row">${amount}${dates}</div>${end}${lineItems}${note}
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-footer">
+        ${edit ? `<button type="button" class="button danger" data-action="${schedule ? 'remove-schedule' : 'remove-entry'}" data-id="${escapeHtml(row.id)}">${schedule ? 'Stop payments' : 'Delete entry'}</button>` : ''}
+        <div class="form-actions"><button type="button" class="button" data-action="close">Cancel</button><button class="button primary" type="submit">${edit ? 'Save changes' : 'Save entry'}</button></div>
+      </div>
+    </form>`);
+  const form = dialog.querySelector('form');
+  if (kind === 'loan' && !edit) form.dataset.schedule = 'true';
+  entryFields(form);
+}
+function cents(value) { return Math.round(Number(value) * 100); }
+function formError(form, message) {
+  const error = form.querySelector('.form-error');
+  error.hidden = false;
+  error.textContent = message;
+}
+function goalFormActions(remove = '', edit = false, label = 'Save') {
+  return `<p class="form-error" role="alert" hidden></p><div class="form-footer">${remove}
+    <div class="form-actions"><button type="button" class="button" data-action="close">Cancel</button>
+    <button class="button primary" type="submit">${edit ? 'Save changes' : label}</button></div></div>`;
+}
+function openGoal(goal) {
+  const id = escapeHtml(goal?.id);
+  const remove = goal ? `<button class="button danger" type="button" data-action="remove-goal" data-id="${id}">Delete goal</button>` : '';
+  showDialog(goal ? 'Edit savings goal' : 'New savings goal', `<form class="form" id="goal-form" data-id="${id}">
+    ${field('Goal name', 'name', `type="text" maxlength="90" placeholder="e.g. Tokyo trip" value="${escapeHtml(goal?.name)}" required autofocus`)}
+    ${field('Target amount (BND)', 'target', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${goal ? (goal.target / 100).toFixed(2) : ''}" required`)}
+    ${field('Target date (optional)', 'targetDate', `type="date" min="1900-01-01" max="2199-12-31" value="${goal?.targetDate || ''}"`)}
+    ${goalFormActions(remove, Boolean(goal), 'Create goal')}
+  </form>`);
+}
+function saveGoal(form) {
+  const fields = new FormData(form);
+  const name = fields.get('name').trim();
+  const target = cents(fields.get('target'));
+  if (!name) return formError(form, 'Enter a name for your goal.');
+  if (!Number.isSafeInteger(target) || target <= 0) return formError(form, 'Enter a target amount greater than zero.');
+  const id = form.dataset.id || uid();
+  const goal = { id, name, target, targetDate: fields.get('targetDate') };
+  const index = data.goals.findIndex(old => old.id === id);
+  if (index < 0) data.goals.push(goal);
+  else data.goals[index] = goal;
+  finishChange(index < 0 ? 'Savings goal created' : 'Goal updated');
+  if (page !== 'savings') location.hash = 'savings';
+}
+function openSavingsTransfer(goalId, row, withdrawing = false) {
+  if (data.goals.length === 0) return openGoal();
+  const date = row?.date || (month < today().slice(0, 7) ? month + '-01' : today());
+  const remove = row ? `<button class="button danger" type="button" data-action="remove-entry" data-id="${escapeHtml(row.id)}">Delete entry</button>` : '';
+  const goals = data.goals.map(goal => `<option value="${escapeHtml(goal.id)}" ${goal.id === goalId ? 'selected' : ''}>${escapeHtml(goal.name)}</option>`).join('');
+  const selected = (row ? row.amount < 0 : withdrawing) ? 'withdraw' : 'deposit';
+  showDialog(row ? 'Edit savings transfer' : withdrawing ? 'Withdraw from savings' : 'Add to savings', `<form class="form" id="saving-form" data-id="${escapeHtml(row?.id)}">
+    <label>Savings goal<select name="goal">${goals}</select></label>
+    <label>Transfer type<select name="direction"><option value="deposit" ${selected === 'deposit' ? 'selected' : ''}>Add money</option><option value="withdraw" ${selected === 'withdraw' ? 'selected' : ''}>Withdraw</option></select></label>
+    <div class="form-row">${field('Amount (BND)', 'amount', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row ? (Math.abs(row.amount) / 100).toFixed(2) : ''}" required autofocus`)}
+    ${field('Date', 'date', `type="date" min="1900-01-01" max="${today()}" value="${date}" required`)}</div>
+    ${goalFormActions(remove, Boolean(row), 'Save transfer')}
+  </form>`);
+}
+function saveSavingsTransfer(form) {
+  const fields = new FormData(form);
+  const id = form.dataset.id || uid();
+  const goalId = fields.get('goal');
+  const date = fields.get('date');
+  const amount = cents(fields.get('amount')) * (fields.get('direction') === 'withdraw' ? -1 : 1);
+  if (!data.goals.some(goal => goal.id === goalId)) return formError(form, 'Choose an existing savings goal.');
+  if (!Number.isSafeInteger(amount) || !amount) return formError(form, 'Enter an amount greater than zero.');
+  if (!date || date < '1900-01-01' || date > today()) return formError(form, 'Choose today or an earlier date.');
+  const row = { id, kind: 'saving', goalId, date, amount };
+  const older = data.entries.find(entry => entry.id === id);
+  const remaining = (goal) => goalEntries(goal).filter(entry => entry.id !== id);
+  if (!goalHistoryIsValid([...remaining(goalId), row]) ||
+      (older && older.goalId !== goalId && !goalHistoryIsValid(remaining(older.goalId)))) {
+    return formError(form, 'This transfer would leave a goal with less than BND 0.00. Check the amount and date.');
+  }
+  data.entries = [...data.entries.filter(entry => entry.id !== id), row];
+  finishChange('Savings transfer saved', date.slice(0, 7));
+}
+function saveEntry(form) {
+  const fields = new FormData(form);
+  const kind = form.dataset.kind;
+  const id = form.dataset.id || uid();
+  const name = String(fields.get('name')).trim();
+  const date = fields.get('date');
+  const amountText = fields.get('amount');
+  const isSchedule = form.dataset.schedule === 'true' || fields.get('frequency') === 'monthly';
+  const category = fields.get('category') || '';
+  if (!name && kind !== 'income' && kind !== 'grocery') return formError(form, 'Enter a name.');
+  if (date < '1900-01-01' || date > '2199-12-31') return formError(form, 'Choose a valid date.');
+  const items = [];
+  for (const item of form.querySelectorAll('.trip-item')) {
+    const description = item.querySelector('[name="item-name"]').value.trim();
+    const price = item.querySelector('[name="item-price"]').value;
+    if (!description && !price) continue;
+    if (!description || cents(price) <= 0) return formError(form, 'Enter a name and price for each item.');
+    items.push({ name: description, amount: cents(price) });
+  }
+  const amount = amountText ? cents(amountText) : sum(items);
+  if (!Number.isSafeInteger(amount) || amount <= 0) return formError(form, 'Enter an amount greater than zero.');
+
+  postDuePayments();
+  if (isSchedule) {
+    const end = fields.get('end');
+    if (end && end < date.slice(0, 7)) return formError(form, 'Choose a last payment month on or after the first payment.');
+    const schedule = { id, kind, name, amount, start: date, ...(end ? { end: end + '-01' } : {}) };
+    const i = data.schedules.findIndex(rule => rule.id === id);
+    if (i >= 0) data.schedules[i] = schedule;
+    else data.schedules.push(schedule);
+  } else {
+    const i = data.entries.findIndex(row => row.id === id);
+    const entry = { ...(i >= 0 ? data.entries[i] : {}), id, kind, name, amount, date, category, ...(kind === 'grocery' ? { items } : {}) };
+    if (i >= 0) data.entries[i] = entry;
+    else data.entries.push(entry);
+  }
+  finishChange(form.dataset.id ? 'Changes saved' : isSchedule ? 'Payment schedule saved' : 'Entry saved', date.slice(0, 7));
+}
+function finishChange(message, key = month) {
+  const saved = persist();
+  dialog.close();
+  month = key;
+  render();
+  if (saved) announce(message);
+}
+function askConfirmation(title, body, action, label, id = '') {
+  showDialog(title, `<p class="muted">${body}</p><div class="form-footer" style="margin-top:18px"><div class="form-actions">
+    <button type="button" class="button" data-action="close" autofocus>Cancel</button>
+    <button type="button" class="button danger" data-action="${action}" data-id="${escapeHtml(id)}">${label}</button>
+  </div></div>`);
+}
+function openBackup() {
+  pendingBackup = undefined;
+  showDialog('Backup &amp; restore', `<div class="backup-content">
+    <p class="muted">Move your budget from this browser to another browser or phone.</p>
+    <button class="button" data-action="download-backup">${icon('backup', 17)}Download backup</button>
+    <form id="backup-form" class="form">
+      <label>Restore a Baki backup<input name="backup" type="file" accept=".json,application/json" required></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions"><button class="button primary" type="submit">Review restore</button></div>
+    </form>
+  </div>`);
+}
+function downloadBackup() {
+  const payload = JSON.stringify({ format: 'baki', version: 1, budget: data });
+  const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `baki-backup-${today()}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function backupDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    value >= '1900-01-01' && value <= '2199-12-31' && isoDate(fromIso(value)) === value;
+}
+function backupAmount(value) { return Number.isSafeInteger(value) && value > 0; }
+function uniqueIds(rows) {
+  return rows.every(row => row && typeof row.id === 'string' && row.id) &&
+    new Set(rows.map(row => row.id)).size === rows.length;
+}
+function validateBackup({ format, version, budget } = {}) {
+  if (format !== 'baki' || version !== 1 || !budget) return null;
+  const { entries, schedules, skipped, goals, demo } = budget;
+  if (![entries, schedules, skipped, goals].every(Array.isArray) || ![entries, schedules, goals].every(uniqueIds)) return null;
+  if (!skipped.every(id => typeof id === 'string')) return null;
+  const goalIds = new Set(goals.map(goal => goal.id));
+  if (!goals.every(goal => typeof goal.name === 'string' && backupAmount(goal.target) &&
+    (!goal.targetDate || backupDate(goal.targetDate)))) return null;
+  if (!schedules.every(rule => ['bill', 'loan'].includes(rule.kind) && backupDate(rule.start) &&
+    backupAmount(rule.amount) && (!rule.end || (backupDate(rule.end) && rule.start.slice(0, 7) <= rule.end.slice(0, 7))))) return null;
+  if (!entries.every(row => backupDate(row.date) && backupAmount(Math.abs(row.amount)) && typeof row.amount === 'number' &&
+    (row.kind === 'saving' ? goalIds.has(row.goalId) : (Object.hasOwn(types, row.kind) && row.amount > 0)) &&
+    (row.items == null || (Array.isArray(row.items) &&
+      row.items.every(item => item && typeof item.name === 'string' && backupAmount(item.amount)))))) return null;
+  if (!goals.every(goal => goalHistoryIsValid(entries.filter(row => row.kind === 'saving' && row.goalId === goal.id)))) return null;
+  return { entries, schedules, skipped, goals, demo: Boolean(demo) };
+}
+async function reviewBackup(form) {
+  const file = new FormData(form).get('backup');
+  try {
+    const restored = validateBackup(JSON.parse(await file.text()));
+    if (!form.isConnected || !dialog.open) return;
+    if (!restored) return formError(form, 'Choose a valid Baki backup file.');
+    pendingBackup = restored;
+    askConfirmation('Replace the budget on this device?', `This backup contains ${restored.entries.length} entries, ${restored.schedules.length} payment schedules, and ${restored.goals.length} savings goals. Restoring it replaces the budget in this browser.`, 'restore-backup', 'Restore backup');
+  } catch {
+    if (form.isConnected && dialog.open) formError(form, 'Could not open this file. Choose a Baki backup file.');
+  }
+}
+
+document.addEventListener('click', event => {
+  const nav = event.target.closest('a[href^="#"]');
+  if (nav && menuOpen) setMenu(false);
+
+  const button = event.target.closest('[data-action]');
+  const action = button?.dataset.action;
+  if (action !== 'choose-month' && !event.target.closest('.month-popover')) {
+    const popover = document.querySelector('.month-popover');
+    if (popover && !popover.hidden) {
+      popover.hidden = true;
+      document.querySelector('[data-action="choose-month"]').setAttribute('aria-expanded', 'false');
+    }
+  }
+  if (!button) return;
+  const { id, kind, key } = button.dataset;
+  switch (action) {
+    case 'menu':
+      setMenu(!menuOpen);
+      if (!menuOpen) focusMenuButton();
+      break;
+    case 'next-month':
+    case 'previous-month':
+      selectMonth(shiftMonth(month, action === 'next-month' ? 1 : -1), action);
+      break;
+    case 'choose-month': {
+      const popover = document.querySelector('.month-popover');
+      popover.hidden = !popover.hidden;
+      button.setAttribute('aria-expanded', String(!popover.hidden));
+      if (!popover.hidden) document.getElementById('month-select').focus();
+      break;
+    }
+    case 'add': openAdd(); break;
+    case 'quick-add': openQuickAdd(); break;
+    case 'backup':
+      setMenu(false);
+      openBackup();
+      break;
+    case 'download-backup': downloadBackup(); break;
+    case 'restore-backup':
+      if (!pendingBackup) break;
+      data = pendingBackup;
+      pendingBackup = undefined;
+      finishChange('Budget restored', today().slice(0, 7));
+      break;
+    case 'close': dialog.close(); break;
+    case 'entry': openEntry(kind); break;
+    case 'new-goal': openGoal(); break;
+    case 'edit-goal': {
+      const goal = data.goals.find(item => item.id === id);
+      if (goal) openGoal(goal);
+      break;
+    }
+    case 'save-money':
+    case 'withdraw-money':
+    case 'savings-entry':
+      openSavingsTransfer(id, null, action === 'withdraw-money');
+      break;
+    case 'remove-goal':
+      askConfirmation('Delete this savings goal?', 'Deleting this goal also removes its transfers and updates the balance in affected months.', 'confirm-goal', 'Delete goal', id);
+      break;
+    case 'confirm-goal':
+      data.goals = data.goals.filter(goal => goal.id !== id);
+      data.entries = data.entries.filter(entry => entry.goalId !== id);
+      finishChange('Goal deleted');
+      break;
+    case 'edit': {
+      const row = data.entries.find(entry => entry.id === id);
+      if (row?.kind === 'saving') openSavingsTransfer(row.goalId, row);
+      else if (row) openEntry(row.kind, row);
+      break;
+    }
+    case 'edit-schedule': {
+      postDuePayments();
+      const row = data.schedules.find(entry => entry.id === id);
+      if (row) openEntry(row.kind, row, true);
+      break;
+    }
+    case 'remove-entry':
+      askConfirmation('Delete this entry?', 'This will remove the entry from your budget and update your balance.', 'confirm-entry', 'Delete entry', id);
+      break;
+    case 'confirm-entry': {
+      const row = data.entries.find(entry => entry.id === id);
+      if (row?.kind === 'saving' && !goalHistoryIsValid(goalEntries(row.goalId).filter(entry => entry.id !== id))) {
+        showDialog('This entry funds a later withdrawal', `<p class="muted">Edit or remove the withdrawal before deleting this contribution.</p>
+          <div class="form-footer"><div class="form-actions"><button class="button primary" data-action="close">OK</button></div></div>`);
+        break;
+      }
+      if (row?.scheduleId && !data.skipped.includes(id)) data.skipped.push(id);
+      data.entries = data.entries.filter(entry => entry.id !== id);
+      finishChange('Entry deleted');
+      break;
+    }
+    case 'remove-schedule':
+      askConfirmation('Stop recurring payments?', 'Future payments from this schedule will be removed from your budget.', 'confirm-schedule', 'Stop payments', id);
+      break;
+    case 'confirm-schedule':
+      postDuePayments();
+      data.schedules = data.schedules.filter(schedule => schedule.id !== id);
+      finishChange('Recurring payments stopped');
+      break;
+    case 'fresh':
+      setMenu(false);
+      askConfirmation('Start with a clean budget?', 'This removes the sample entries, schedules, and goals, including transfers to sample goals.', 'confirm-fresh', 'Remove demo data');
+      break;
+    case 'confirm-fresh':
+      data.entries = data.entries.filter(entry => !entry.id.startsWith('sample-') && !entry.goalId?.startsWith('sample-'));
+      data.schedules = data.schedules.filter(schedule => !schedule.id.startsWith('sample-'));
+      data.skipped = data.skipped.filter(id => !id.startsWith('sample-'));
+      data.goals = data.goals.filter(goal => !goal.id.startsWith('sample-'));
+      data.demo = false;
+      finishChange('Demo data removed', today().slice(0, 7));
+      break;
+    case 'add-item':
+      dialog.querySelector('.trip-items').insertAdjacentHTML('beforeend', tripItem());
+      dialog.querySelector('.trip-item:last-child input')?.focus();
+      break;
+    case 'remove-item':
+      button.closest('.trip-item').remove();
+      dialog.querySelector('[data-action="add-item"]').focus();
+      break;
+    case 'calc':
+      pressKey(key);
+      break;
+    case 'swap': {
+      const amount = Number(exchange.amount) * rates[exchange.to] / rates[exchange.from];
+      exchange = { from: exchange.to, to: exchange.from, amount: exchange.amount && Number.isFinite(amount) ? String(Number(amount.toPrecision(10))) : '' };
+      document.getElementById('currency-from').value = exchange.from;
+      document.getElementById('currency-to').value = exchange.to;
+      document.getElementById('currency-amount').value = exchange.amount;
+      updateExchange();
+      break;
+    }
+    case 'use-result':
+      if (!calc.solved && calc.expression) pressKey('=');
+      if (calc.error) {
+        document.querySelector('.calc-display').focus();
+        break;
+      }
+      exchange.amount = String(calc.result);
+      document.getElementById('currency-amount').value = exchange.amount;
+      updateExchange();
+      break;
+  }
+});
+document.addEventListener('change', event => {
+  const input = event.target;
+  if (input.id === 'month-select') selectMonth(input.value, 'choose-month');
+  if (input.id === 'expense-filter') {
+    filter = input.value;
+    render();
+    document.getElementById(input.id)?.focus();
+  }
+  if (input.id === 'currency-from' || input.id === 'currency-to') {
+    exchange[input.id.replace('currency-', '')] = input.value;
+    updateExchange();
+  }
+  if (input.form?.id === 'entry-form' && ['frequency', 'date'].includes(input.name)) entryFields(input.form);
+});
+document.addEventListener('input', event => {
+  if (event.target.id === 'currency-amount') {
+    exchange.amount = event.target.value;
+    updateExchange();
+  }
+});
+document.addEventListener('submit', event => {
+  const handlers = { 'entry-form': saveEntry, 'goal-form': saveGoal, 'saving-form': saveSavingsTransfer, 'backup-form': reviewBackup };
+  const handle = handlers[event.target.id];
+  if (!handle) return;
+  event.preventDefault();
+  handle(event.target);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !dialog.open) {
+    if (menuOpen) {
+      setMenu(false);
+      focusMenuButton();
+    }
+    const popover = document.querySelector('.month-popover');
+    if (popover && !popover.hidden) {
+      popover.hidden = true;
+      const button = document.querySelector('[data-action="choose-month"]');
+      button.setAttribute('aria-expanded', 'false');
+      button.focus();
+    }
+  }
+  if (page !== 'calculator' || dialog.open || menuOpen || event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+  const key = { Enter: '=', Escape: 'clear', Backspace: 'backspace' }[event.key] || event.key;
+  if ((key === '=' && event.key === 'Enter' && event.target.closest('button, a')) || (!/^[\d.+*/%=-]$/.test(key) && key !== 'clear' && key !== 'backspace')) return;
+  event.preventDefault();
+  pressKey(key);
+});
+window.addEventListener('hashchange', () => {
+  page = getPage();
+  filter = 'all';
+  render();
+  window.scrollTo(0, 0);
+  main.focus({ preventScroll: true });
+});
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey) return;
+  data = readData();
+  if (!dialog.open) render();
+});
+dialog.addEventListener('click', event => {
+  if (event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+});
+dialog.addEventListener('close', () => {
+  pendingBackup = undefined;
+  if (dialogTrigger?.isConnected) dialogTrigger.focus();
+  else main.focus({ preventScroll: true });
+});
+let lastDate = today();
+function refreshDate() {
+  if (today() === lastDate) return;
+  if (month === lastDate.slice(0, 7)) month = today().slice(0, 7);
+  lastDate = today();
+  render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshDate();
+});
+setInterval(refreshDate, 60000);
+render();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:' && window.isSecureContext) {
+  navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Could not enable offline use.', error));
+}
