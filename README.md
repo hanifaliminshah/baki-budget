@@ -11,7 +11,7 @@ Open the hosted app in your phone's browser.
 - **iPhone** — In Safari, tap **Share → Add to Home Screen**. Enable **Open as Web App** if Safari shows the option.
 - **Android** — In Chrome, open the browser menu and tap **Install app** or **Add to Home screen**.
 
-Tap the floating **+** to add an expense or income from any screen. The app can reopen offline after it loads successfully online and finishes caching its files.
+Use **Home**, **Income**, **Expenses**, and **Bills** in the phone navigation. Under **More → Settings**, you can rename your accounts and switch between one-account and two-account mode. The app can reopen offline after it loads successfully online and finishes caching its files.
 
 ## Move a budget between devices
 
