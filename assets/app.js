@@ -31,7 +31,7 @@ const pages = {
   income: ['Income', 'income', 'Salary, bonuses, and everything else you earn.'],
   expenses: ['Expenses', 'expense', 'Everyday spending, grocery trips, bills, and loans.'],
   groceries: ['Groceries', 'grocery', 'Your shopping trips, grouped by date.'],
-  bills: ['Bills', 'bill', 'One-time bills and automatic monthly payments.'],
+  bills: ['Bills', 'bill', 'One-time bills and monthly payments.'],
   loans: ['Loans', 'loan', 'Track your monthly loan payments.'],
   savings: ['Savings', 'saving', 'Set money aside for the things you’re saving for.'],
   investments: ['Investments', 'investment', 'Money you’ve set aside for investments.'],
@@ -46,12 +46,15 @@ const types = {
   investment: ['Investment', 'Add investment']
 };
 const incomeTypes = ['Salary', 'Carry-over', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
-const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other'];
+const accounts = { scb: { name: 'Standard Chartered', short: 'SCB' }, bibd: { name: 'BIBD', short: 'BIBD' } };
+const transferTypes = { 'Transfer to BIBD': 'bibd', 'Transfer to SCB': 'scb' };
+const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other', ...Object.keys(transferTypes)];
 const expenseGroups = [
-  ['Everyday', ['expense'], '#8b9bbb'],
-  ['Groceries', ['grocery'], '#9fbbaa'],
-  ['Bills', ['bill'], '#ecc099'],
-  ['Loans', ['loan'], '#b88888']
+  ['Everyday', 'expense', '#8b9bbb'],
+  ['Groceries', 'grocery', '#9fbbaa'],
+  ['Bills', 'bill', '#ecc099'],
+  ['Loans', 'loan', '#b88888'],
+  ['Transfers', 'transfer', '#c1a4d1']
 ];
 const moneyFormat = new Intl.NumberFormat('en-BN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const monthFormat = new Intl.DateTimeFormat('en-BN', { month: 'long', year: 'numeric' });
@@ -67,6 +70,7 @@ const uid = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36
 let data = readData();
 let page = getPage();
 let month = today().slice(0, 7);
+let activeAccount = readActiveAccount();
 let filter = 'all';
 let menuOpen = false;
 let toastTimer;
@@ -105,6 +109,26 @@ function sum(rows) { return rows.reduce((total, row) => total + row.amount, 0); 
 function getPage() {
   const hash = location.hash.slice(1);
   return Object.hasOwn(pages, hash) ? hash : 'overview';
+}
+function readActiveAccount() {
+  try { return localStorage.getItem(storageKey + '-account') === 'bibd' ? 'bibd' : 'scb'; }
+  catch { return 'scb'; }
+}
+function accountOf(row) { return row?.account === 'bibd' ? 'bibd' : 'scb'; }
+function otherAccount(account) { return account === 'bibd' ? 'scb' : 'bibd'; }
+function transferCategory(destination) { return `Transfer to ${accounts[destination].short}`; }
+function expenseGroup(row) { return row.transferTo ? 'transfer' : row.kind; }
+function selectAccount(account) {
+  if (!Object.hasOwn(accounts, account) || activeAccount === account) return false;
+  activeAccount = account;
+  filter = 'all';
+  try { localStorage.setItem(storageKey + '-account', account); } catch {}
+  return true;
+}
+function switchAccount(account, focus = false) {
+  if (dialog.open || !selectAccount(account)) return;
+  render();
+  if (focus) main.querySelector('[data-action="select-account"][aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 function emptyData() { return { entries: [], schedules: [], skipped: [], goals: [], shoppingItems: [] }; }
 function withoutDemo({ entries, schedules, skipped, goals = [], shoppingItems = [], demo }) {
@@ -148,26 +172,34 @@ function persist() {
 function occurrence(schedule, key) {
   if (key < schedule.start.slice(0, 7) || (schedule.end && key > schedule.end.slice(0, 7))) return null;
   return {
-    id: `${schedule.id}:${key}`, scheduleId: schedule.id, scheduleMonth: key,
+    id: `${schedule.id}:${key}`, scheduleId: schedule.id, scheduleMonth: key, account: accountOf(schedule),
     kind: schedule.kind, name: schedule.name, date: dateForDay(key, Number(schedule.start.slice(-2))),
     amount: schedule.amount
   };
 }
-function paymentsForMonth(key) {
+function paymentsForMonth(key, account = activeAccount) {
   const recorded = new Map(data.entries.filter(entry => entry.scheduleMonth === key).map(entry => [entry.id, entry]));
   const skipped = new Set(data.skipped);
-  return data.schedules.map(schedule => occurrence(schedule, key)).filter(Boolean)
+  return data.schedules.filter(schedule => accountOf(schedule) === account).map(schedule => occurrence(schedule, key)).filter(Boolean)
     .map(row => ({ ...row, payment: recorded.get(row.id) }))
     .filter(row => row.payment || !skipped.has(row.id))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
-function monthlyData(key) {
-  const rows = data.entries.filter(entry => inMonth(entry.date, key)).sort((a, b) => b.date.localeCompare(a.date));
+function monthlyData(key, account = activeAccount) {
+  const dated = data.entries.filter(entry => inMonth(entry.date, key));
+  const ownRows = dated.filter(entry => accountOf(entry) === account);
+  // The destination credit is a view of the outgoing expense, so editing or deleting it updates both accounts.
+  const incoming = dated.filter(entry => entry.kind === 'expense' && entry.transferTo === account && accountOf(entry) !== account)
+    .map(entry => ({
+      id: entry.id, kind: 'income', account, date: entry.date, amount: entry.amount,
+      name: entry.name || `Transfer from ${accounts[accountOf(entry)].short}`, category: 'Miscellaneous', transferFrom: accountOf(entry)
+    }));
+  const rows = [...ownRows, ...incoming].sort((a, b) => b.date.localeCompare(a.date));
   const income = rows.filter(row => row.kind === 'income');
   const investments = rows.filter(row => row.kind === 'investment');
   const savings = rows.filter(row => row.kind === 'saving');
   const expenses = rows.filter(row => !['income', 'investment', 'saving'].includes(row.kind));
-  const payments = paymentsForMonth(key);
+  const payments = paymentsForMonth(key, account);
   const unpaid = payments.filter(row => !row.payment);
   const left = sum(income) - sum(expenses) - sum(investments) - sum(unpaid) - sum(savings);
   return { rows, income, investments, expenses, payments, unpaid, savings, left };
@@ -192,6 +224,8 @@ function entryName(row) {
     : row.category || types[row.kind][0]);
 }
 function entryCategory(row) {
+  if (row.transferFrom) return `Miscellaneous · From ${accounts[row.transferFrom].short}`;
+  if (row.transferTo) return `Transfer to ${accounts[row.transferTo].short}`;
   if (row.kind === 'saving') return row.amount < 0 ? 'Savings withdrawal' : 'Savings contribution';
   if (row.kind === 'grocery') return row.items?.length ? `Groceries · ${row.items.length} ${row.items.length === 1 ? 'item' : 'items'}` : 'Groceries';
   if (row.scheduleId) return row.kind === 'loan' ? 'Monthly loan' : 'Monthly bill';
@@ -237,6 +271,12 @@ function monthControl() {
     <div class="month-popover" hidden><label>Go to month${dateControl('month', `id="month-select" value="${month}" min="1900-01" max="2199-12"`)}</label></div>
   </div>`;
 }
+function accountControl() {
+  return `<div class="account-switch" role="group" aria-label="Budget account">
+    ${Object.entries(accounts).map(([id, bank]) =>
+      `<button type="button" data-action="select-account" data-account="${id}" aria-pressed="${id === activeAccount}">${bank.name}</button>`).join('')}
+  </div>`;
+}
 function header(action = '') {
   const [title, , description] = pages[page];
   return `<header class="page-header">
@@ -245,7 +285,7 @@ function header(action = '') {
       <div><h1>${title}</h1><p class="page-subtitle">${description}</p></div>
     </div>
     ${page === 'calculator' ? '' : `<div class="header-actions">${monthControl()}${action}</div>`}
-  </header>`;
+  </header>${page === 'calculator' ? '' : accountControl()}`;
 }
 function empty(title, description, kind) {
   return `<div class="empty"><strong>${title}</strong><p>${description}</p>
@@ -273,13 +313,13 @@ function rowList(rows, opts) {
 function chart(expenses) {
   const total = sum(expenses);
   let cursor = 0;
-  const segments = expenseGroups.map(([label, kinds, color]) => {
-    const amount = sum(expenses.filter(entry => kinds.includes(entry.kind)));
+  const segments = expenseGroups.map(([label, group, color]) => {
+    const amount = sum(expenses.filter(entry => expenseGroup(entry) === group));
     const fraction = total ? 100 * amount / total : 0;
     const start = cursor;
     cursor += fraction;
     return { label, color, amount, start, end: cursor };
-  });
+  }).filter(segment => segment.label !== 'Transfers' || segment.amount > 0);
   const stops = total ? segments.filter(s => s.amount > 0).map(s => `${s.color} ${s.start.toFixed(4)}% ${s.end.toFixed(4)}%`).join(',') : '';
   return section('Spending breakdown', `<div class="chart-body">
     <div class="donut" style="background:${stops ? 'conic-gradient(' + stops + ')' : '#25334b'}">
@@ -318,14 +358,20 @@ function unpaidList(unpaid) {
   return `<div class="payment-list">${unpaid.map(paymentRow).join('')}</div>
     <p class="upcoming-total"><span>Unpaid this month</span><strong>${bnd(sum(unpaid))}</strong></p>`;
 }
-function renderOverview({ rows, income, investments, expenses, unpaid, savings, left }) {
-  return header(actionButton('add', 'Add entry')) + `<div class="overview-top">
-    <section class="card hero">
+function balanceCard(account, { left, unpaid }) {
+  return `<section class="card hero account-card" data-balance-account="${account}" aria-hidden="${account !== activeAccount}">
+      <p class="hero-account">${accounts[account].name}</p>
       <h2 class="hero-title">${icon('wallet', 18)}Money left this month</h2>
       <div class="hero-value ${left < 0 ? 'negative' : ''}"><small>BND</small><strong>${money(left)}</strong></div>
       <p class="hero-description">After spending, reserved payments, savings, and investments</p>
       <p class="hero-note">${icon(unpaid.length ? 'clock' : 'check', 15)}${unpaid.length ? `Includes ${bnd(sum(unpaid))} reserved for unpaid bills and loans` : 'No unpaid bills or loans reserved this month'}</p>
-    </section>
+    </section>`;
+}
+function renderOverview(summary) {
+  const { rows, income, investments, expenses, unpaid, savings } = summary;
+  return header(actionButton('add', 'Add entry')) + `<div class="overview-top">
+    <div class="account-cards" aria-label="Account balances">${Object.keys(accounts).map(account =>
+      balanceCard(account, account === activeAccount ? summary : monthlyData(month, account))).join('')}</div>
     ${chart(expenses)}
   </div>
   <div class="metrics">${metric('income', income)}${metric('expenses', expenses, 'Posted expenses')}${metric('savings', savings, 'Net savings')}${metric('investments', investments)}</div>
@@ -350,9 +396,9 @@ function renderIncome({ income }) {
     section('Income entries', income.length ? rowList(income) : empty('No income this month', 'Start with your salary. Add other income as it comes in.', 'income')));
 }
 function renderExpenses({ expenses }) {
-  const match = (row) => filter === 'all' || row.kind === filter;
+  const match = (row) => filter === 'all' || expenseGroup(row) === filter;
   const rows = expenses.filter(match);
-  const options = [['all', 'All categories'], ['expense', 'Everyday'], ['grocery', 'Groceries'], ['bill', 'Bills'], ['loan', 'Loans']];
+  const options = [['all', 'All categories'], ['expense', 'Everyday'], ['grocery', 'Groceries'], ['bill', 'Bills'], ['loan', 'Loans'], ['transfer', 'Transfers']];
   const select = `<select class="activity-filter" id="expense-filter" aria-label="Filter expenses">${options.map(([key, label]) =>
     `<option value="${key}" ${filter === key ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const posted = section('Expense history', rows.length ? rowList(rows) : empty('No expenses here yet', 'Logged spending will appear here for the selected month.'), select);
@@ -406,7 +452,7 @@ function renderPayments(kind, { expenses, payments, unpaid }) {
   const posted = expenses.filter(row => row.kind === kind);
   const due = unpaid.filter(row => row.kind === kind);
   const monthly = new Map(payments.map(row => [row.scheduleId, row]));
-  const plans = data.schedules.filter(schedule => schedule.kind === kind).map(schedule => {
+  const plans = data.schedules.filter(schedule => schedule.kind === kind && accountOf(schedule) === activeAccount).map(schedule => {
     const payment = monthly.get(schedule.id);
     if (payment) return paymentRow(payment);
     const key = month < schedule.start.slice(0, 7) ? schedule.start.slice(0, 7) : month;
@@ -446,11 +492,12 @@ function goalCard(goal) {
   </article>`;
 }
 function renderSavings({ savings }) {
-  const total = sum(data.entries.filter(row => row.kind === 'saving'));
+  const total = sum(data.entries.filter(row => row.kind === 'saving' && accountOf(row) === activeAccount));
+  const accountGoals = data.goals.filter(goal => accountOf(goal) === activeAccount);
   const emptyGoals = `<section class="card savings-empty"><span class="mini-icon saving">${icon('saving', 25)}</span>
     ${empty('Create your first savings goal', 'Give it a name and target amount, then add money as you save.')}</section>`;
-  const goals = data.goals.length
-    ? `<section class="goals-section"><h2>Your goals</h2><div class="goal-grid">${data.goals.map(goalCard).join('')}</div></section>`
+  const goals = accountGoals.length
+    ? `<section class="goals-section"><h2>Your goals</h2><div class="goal-grid">${accountGoals.map(goalCard).join('')}</div></section>`
     : emptyGoals;
   return header(actionButton('new-goal', 'New goal')) +
     `<div class="card detail-strip savings-strip">${detailStat('Total set aside', bnd(total))}${detailStat('Net saved this month', bnd(sum(savings)))}</div>
@@ -613,9 +660,31 @@ function render() {
   renderMobileControls();
   main.innerHTML = renderPage[page](monthlyData(month));
   syncDateControls(main);
+  bindBalanceSwipe();
   if (page === 'calculator') {
     updateCalc();
     updateExchange();
+  }
+}
+function bindBalanceSwipe() {
+  const slider = main.querySelector('.account-cards');
+  if (!slider) return;
+  const cards = [...slider.querySelectorAll('[data-balance-account]')];
+  const position = card => card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
+  slider.scrollLeft = position(cards.find(card => card.dataset.balanceAccount === activeAccount));
+  const settle = () => {
+    if (!slider.isConnected) return;
+    const nearest = cards.reduce((best, card) => Math.abs(position(card) - slider.scrollLeft) <
+      Math.abs(position(best) - slider.scrollLeft) ? card : best);
+    switchAccount(nearest.dataset.balanceAccount);
+  };
+  if ('onscrollend' in slider) slider.addEventListener('scrollend', settle);
+  else {
+    let timer;
+    slider.addEventListener('scroll', () => {
+      clearTimeout(timer);
+      timer = setTimeout(settle, 180);
+    }, { passive: true });
   }
 }
 function selectMonth(key, action) {
@@ -654,6 +723,17 @@ function getOptions(options, selected) {
 }
 function field(label, name, attrs) {
   return `<label>${label}<input name="${name}" ${attrs}></label>`;
+}
+function accountField(account, locked = false) {
+  if (locked) return `<p class="entry-account tiny-note">${accounts[account].name}</p>`;
+  return `<fieldset class="account-field"><legend>Account</legend><div class="account-switch">
+    ${Object.entries(accounts).map(([id, bank]) => `<label class="account-choice">
+      <input type="radio" name="account" value="${id}" ${id === account ? 'checked' : ''}><span>${bank.name}</span>
+    </label>`).join('')}
+  </div></fieldset>`;
+}
+function formAccount(form) {
+  return accountOf({ account: form.elements.namedItem('account')?.value || form.dataset.account || activeAccount });
 }
 function dateControl(type, attrs) {
   return `<span class="date-control" data-date-type="${type}">
@@ -699,8 +779,26 @@ function tripItem(item = {}) {
     ${field('Price (BND)', 'item-price', `type="number" inputmode="decimal" min="0.01" max="999999.99" step="0.01" placeholder="0.00" value="${item.amount ? (item.amount / 100).toFixed(2) : ''}"`)}
     <button class="icon-button" type="button" data-action="remove-item" aria-label="Remove item">${icon('close', 15)}</button></div>`;
 }
-function entryFields(form) {
+function entryFields(form, accountChanged = false) {
   const kind = form.dataset.kind;
+  if (kind === 'expense') {
+    const category = form.elements.category;
+    let destination = transferTypes[category.value];
+    if (destination && accountChanged) {
+      destination = otherAccount(formAccount(form));
+      category.value = transferCategory(destination);
+    } else if (destination) {
+      const source = form.querySelector(`[name="account"][value="${otherAccount(destination)}"]`);
+      if (source) source.checked = true;
+    }
+    const name = form.elements.namedItem('name');
+    name.required = !destination;
+    form.querySelector('.entry-name-label').textContent = destination ? 'Transfer note (optional)' : 'Expense name';
+    name.placeholder = destination ? 'e.g. Monthly top-up' : 'e.g. Fuel';
+    const direction = form.querySelector('.transfer-direction');
+    direction.hidden = !destination;
+    direction.textContent = destination ? `${accounts[otherAccount(destination)].name} → ${accounts[destination].name}` : '';
+  }
   const monthly = form.dataset.schedule === 'true' || form.elements.frequency?.value === 'monthly';
   const date = form.elements.date;
   form.querySelector('.date-label').textContent = monthly ? (form.dataset.id ? 'Next due date' : 'First due date') : kind === 'grocery' ? 'Trip date' : 'Date';
@@ -727,7 +825,7 @@ function openEntry(kind, row, schedule = false) {
   const category = kind === 'income' || kind === 'expense'
     ? `<label>${kind === 'income' ? 'Income type' : 'Category'}<select name="category">${getOptions(kind === 'income' ? incomeTypes : expenseTypes, row?.category)}</select></label>` : '';
   const lineItems = kind === 'grocery' ? `<details class="trip-details" ${row?.items?.length ? 'open' : ''}><summary>Add individual items (optional)</summary><div class="trip-items">${(row?.items?.length ? row.items : [{}]).map(tripItem).join('')}</div><button class="text-button" type="button" data-action="add-item">${icon('plus', 15)}Add item</button><p class="tiny-note">If you leave the trip total blank, the app adds up the item prices.</p></details>` : '';
-  const name = field(nameLabel, 'name', `type="text" maxlength="90" placeholder="${placeholder}" value="${escapeHtml(row?.name)}" ${optional ? '' : 'required'} autofocus`);
+  const name = field(`<span class="entry-name-label">${nameLabel}</span>`, 'name', `type="text" maxlength="90" placeholder="${placeholder}" value="${escapeHtml(row?.name)}" ${optional ? '' : 'required'} autofocus`);
   const amount = field(kind === 'grocery' ? 'Trip total (BND)' : 'Amount (BND)', 'amount',
     `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row?.amount ? (row.amount / 100).toFixed(2) : ''}" ${kind === 'grocery' ? '' : 'required'}`);
   const dates = dateField('<span class="date-label">Date</span>', 'date', `min="1900-01-01" max="2199-12-31" required value="${dateHint.date}"`);
@@ -735,8 +833,11 @@ function openEntry(kind, row, schedule = false) {
     ? `<div class="end-field">${dateField('Last payment month (optional)', 'end', `max="2199-12" value="${row?.end?.slice(0, 7) || ''}"`, 'month')}</div>` : '';
   const freq = standaloneBill ? '<label>Bill frequency<select name="frequency"><option value="once">One-time</option><option value="monthly">Monthly</option></select></label>' : '';
   const note = schedule ? '<p class="tiny-note">The new schedule starts on the next due date you choose.</p>' : (standaloneBill || (kind === 'loan' && !edit)) ? '<p class="tiny-note posting-note"></p>' : '';
-  showDialog(edit ? `Edit ${types[kind][0].toLowerCase()}` : types[kind][1], `<form class="form" id="entry-form" data-kind="${kind}" data-id="${escapeHtml(row?.id)}" data-schedule="${schedule}" data-min-date="${dateHint.firstAllowed || ''}">
-      ${name}${category}${freq}<div class="form-row">${amount}${dates}</div>${end}${lineItems}${note}
+  const account = row ? accountOf(row) : activeAccount;
+  showDialog(edit ? `Edit ${types[kind][0].toLowerCase()}` : types[kind][1], `<form class="form" id="entry-form" data-kind="${kind}" data-id="${escapeHtml(row?.id)}" data-account="${account}" data-schedule="${schedule}" data-min-date="${dateHint.firstAllowed || ''}">
+      ${accountField(account, schedule || Boolean(row?.scheduleId))}
+      ${name}${category}${kind === 'expense' ? '<p class="transfer-direction entry-account tiny-note" hidden></p>' : ''}
+      ${freq}<div class="form-row">${amount}${dates}</div>${end}${lineItems}${note}
       <p class="form-error" role="alert" hidden></p>
       <div class="form-footer">
         ${edit ? `<button type="button" class="button danger" data-action="${schedule ? 'remove-schedule' : 'remove-entry'}" data-id="${escapeHtml(row.id)}">${schedule ? 'Stop payments' : 'Delete entry'}</button>` : ''}
@@ -761,7 +862,9 @@ function goalFormActions(remove = '', edit = false, label = 'Save') {
 function openGoal(goal) {
   const id = escapeHtml(goal?.id);
   const remove = goal ? `<button class="button danger" type="button" data-action="remove-goal" data-id="${id}">Delete goal</button>` : '';
-  showDialog(goal ? 'Edit savings goal' : 'New savings goal', `<form class="form" id="goal-form" data-id="${id}">
+  const account = goal ? accountOf(goal) : activeAccount;
+  showDialog(goal ? 'Edit savings goal' : 'New savings goal', `<form class="form" id="goal-form" data-id="${id}" data-account="${account}">
+    ${accountField(account, Boolean(goal))}
     ${field('Goal name', 'name', `type="text" maxlength="90" placeholder="e.g. Tokyo trip" value="${escapeHtml(goal?.name)}" required autofocus`)}
     ${field('Target amount (BND)', 'target', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${goal ? (goal.target / 100).toFixed(2) : ''}" required`)}
     ${dateField('Target date (optional)', 'targetDate', `min="1900-01-01" max="2199-12-31" value="${goal?.targetDate || ''}"`)}
@@ -775,21 +878,27 @@ function saveGoal(form) {
   if (!name) return formError(form, 'Enter a name for your goal.');
   if (!Number.isSafeInteger(target) || target <= 0) return formError(form, 'Enter a target amount greater than zero.');
   const id = form.dataset.id || uid();
-  const goal = { id, name, target, targetDate: fields.get('targetDate') };
   const index = data.goals.findIndex(old => old.id === id);
+  const goal = { id, name, target, targetDate: fields.get('targetDate'), account: formAccount(form) };
   if (index < 0) data.goals.push(goal);
   else data.goals[index] = goal;
-  finishChange(index < 0 ? 'Savings goal created' : 'Goal updated');
+  finishChange(index < 0 ? 'Savings goal created' : 'Goal updated', month, goal.account);
   if (page !== 'savings') location.hash = 'savings';
 }
+function savingsGoalOptions(account, selected) {
+  const accountGoals = data.goals.filter(goal => accountOf(goal) === account);
+  if (!accountGoals.length) return '<option value="">Create a goal for this account first</option>';
+  return accountGoals.map(goal => `<option value="${escapeHtml(goal.id)}" ${goal.id === selected ? 'selected' : ''}>${escapeHtml(goal.name)}</option>`).join('');
+}
 function openSavingsTransfer(goalId, row, withdrawing = false) {
-  if (data.goals.length === 0) return openGoal();
+  if (!data.goals.length) return openGoal();
+  const account = row ? accountOf(row) : activeAccount;
   const date = row?.date || (month < today().slice(0, 7) ? month + '-01' : today());
   const remove = row ? `<button class="button danger" type="button" data-action="remove-entry" data-id="${escapeHtml(row.id)}">Delete entry</button>` : '';
-  const goals = data.goals.map(goal => `<option value="${escapeHtml(goal.id)}" ${goal.id === goalId ? 'selected' : ''}>${escapeHtml(goal.name)}</option>`).join('');
   const selected = (row ? row.amount < 0 : withdrawing) ? 'withdraw' : 'deposit';
   showDialog(row ? 'Edit savings transfer' : withdrawing ? 'Withdraw from savings' : 'Add to savings', `<form class="form" id="saving-form" data-id="${escapeHtml(row?.id)}">
-    <label>Savings goal<select name="goal">${goals}</select></label>
+    ${accountField(account)}
+    <label>Savings goal<select name="goal" required>${savingsGoalOptions(account, goalId)}</select></label>
     <label>Transfer type<select name="direction"><option value="deposit" ${selected === 'deposit' ? 'selected' : ''}>Add money</option><option value="withdraw" ${selected === 'withdraw' ? 'selected' : ''}>Withdraw</option></select></label>
     <div class="form-row">${field('Amount (BND)', 'amount', `type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" placeholder="0.00" value="${row ? (Math.abs(row.amount) / 100).toFixed(2) : ''}" required autofocus`)}
     ${dateField('Date', 'date', `min="1900-01-01" max="${today()}" value="${date}" required`)}</div>
@@ -802,18 +911,19 @@ function saveSavingsTransfer(form) {
   const goalId = fields.get('goal');
   const date = fields.get('date');
   const amount = cents(fields.get('amount')) * (fields.get('direction') === 'withdraw' ? -1 : 1);
-  if (!data.goals.some(goal => goal.id === goalId)) return formError(form, 'Choose an existing savings goal.');
+  const goal = data.goals.find(item => item.id === goalId);
+  if (!goal || accountOf(goal) !== formAccount(form)) return formError(form, 'Choose an existing savings goal for this account.');
   if (!Number.isSafeInteger(amount) || !amount) return formError(form, 'Enter an amount greater than zero.');
   if (!date || date < '1900-01-01' || date > today()) return formError(form, 'Choose today or an earlier date.');
-  const row = { id, kind: 'saving', goalId, date, amount };
+  const row = { id, kind: 'saving', goalId, account: accountOf(goal), date, amount };
   const older = data.entries.find(entry => entry.id === id);
-  const remaining = (goal) => goalEntries(goal).filter(entry => entry.id !== id);
+  const remaining = (idOfGoal) => goalEntries(idOfGoal).filter(entry => entry.id !== id);
   if (!goalHistoryIsValid([...remaining(goalId), row]) ||
       (older && older.goalId !== goalId && !goalHistoryIsValid(remaining(older.goalId)))) {
     return formError(form, 'This transfer would leave a goal with less than BND 0.00. Check the amount and date.');
   }
   data.entries = [...data.entries.filter(entry => entry.id !== id), row];
-  finishChange('Savings transfer saved', date.slice(0, 7));
+  finishChange('Savings transfer saved', date.slice(0, 7), row.account);
 }
 function saveEntry(form) {
   const fields = new FormData(form);
@@ -824,7 +934,9 @@ function saveEntry(form) {
   const amountText = fields.get('amount');
   const isSchedule = form.dataset.schedule === 'true' || fields.get('frequency') === 'monthly';
   const category = fields.get('category') || '';
-  if (!name && kind !== 'income' && kind !== 'grocery') return formError(form, 'Enter a name.');
+  const transferTo = kind === 'expense' && Object.hasOwn(transferTypes, category) ? transferTypes[category] : undefined;
+  const account = transferTo ? otherAccount(transferTo) : formAccount(form);
+  if (!name && !transferTo && kind !== 'income' && kind !== 'grocery') return formError(form, 'Enter a name.');
   if (date < '1900-01-01' || date > '2199-12-31') return formError(form, 'Choose a valid date.');
   const items = [];
   for (const item of form.querySelectorAll('.trip-item')) {
@@ -840,22 +952,26 @@ function saveEntry(form) {
   if (isSchedule) {
     const end = fields.get('end');
     if (end && end < date.slice(0, 7)) return formError(form, 'Choose a last payment month on or after the first payment.');
-    const schedule = { id, kind, name, amount, start: date, ...(end ? { end: end + '-01' } : {}) };
+    const schedule = { id, kind, account, name, amount, start: date, ...(end ? { end: end + '-01' } : {}) };
     const i = data.schedules.findIndex(rule => rule.id === id);
     if (i >= 0) data.schedules[i] = schedule;
     else data.schedules.push(schedule);
   } else {
     const i = data.entries.findIndex(row => row.id === id);
-    const entry = { ...(i >= 0 ? data.entries[i] : {}), id, kind, name, amount, date, category, ...(kind === 'grocery' ? { items } : {}) };
+    const entry = { ...(i >= 0 ? data.entries[i] : {}), id, kind, account, name, amount, date, category, ...(kind === 'grocery' ? { items } : {}) };
+    if (transferTo) entry.transferTo = transferTo;
+    else delete entry.transferTo;
     if (i >= 0) data.entries[i] = entry;
     else data.entries.push(entry);
   }
-  finishChange(form.dataset.id ? 'Changes saved' : isSchedule ? 'Payment schedule saved' : 'Entry saved', date.slice(0, 7));
+  const viewAccount = transferTo && form.dataset.id ? activeAccount : account;
+  finishChange(transferTo ? 'Transfer saved in both accounts' : form.dataset.id ? 'Changes saved' : isSchedule ? 'Payment schedule saved' : 'Entry saved', date.slice(0, 7), viewAccount);
 }
-function finishChange(message, key = month) {
+function finishChange(message, key = month, account = activeAccount) {
   const saved = persist();
   dialog.close();
   month = key;
+  selectAccount(account);
   render();
   if (saved) announce(message);
 }
@@ -894,6 +1010,7 @@ function backupDate(value) {
     value >= '1900-01-01' && value <= '2199-12-31' && isoDate(fromIso(value)) === value;
 }
 function backupAmount(value) { return Number.isSafeInteger(value) && value > 0; }
+function backupAccount(row) { return row.account === undefined || Object.hasOwn(accounts, row.account); }
 function uniqueIds(rows) {
   return rows.every(row => row && typeof row.id === 'string' && row.id) &&
     new Set(rows.map(row => row.id)).size === rows.length;
@@ -905,13 +1022,14 @@ function validateBackup({ format, version, budget } = {}) {
       ![entries, schedules, goals, shoppingItems].every(uniqueIds)) return null;
   if (!shoppingItems.every(item => typeof item.name === 'string' && item.name.trim() && typeof item.bought === 'boolean')) return null;
   if (!skipped.every(id => typeof id === 'string')) return null;
-  const goalIds = new Set(goals.map(goal => goal.id));
-  if (!goals.every(goal => typeof goal.name === 'string' && backupAmount(goal.target) &&
+  const goalAccounts = new Map(goals.map(goal => [goal.id, accountOf(goal)]));
+  if (!goals.every(goal => backupAccount(goal) && typeof goal.name === 'string' && backupAmount(goal.target) &&
     (!goal.targetDate || backupDate(goal.targetDate)))) return null;
-  if (!schedules.every(rule => ['bill', 'loan'].includes(rule.kind) && backupDate(rule.start) &&
+  if (!schedules.every(rule => backupAccount(rule) && ['bill', 'loan'].includes(rule.kind) && backupDate(rule.start) &&
     backupAmount(rule.amount) && (!rule.end || (backupDate(rule.end) && rule.start.slice(0, 7) <= rule.end.slice(0, 7))))) return null;
-  if (!entries.every(row => backupDate(row.date) && backupAmount(Math.abs(row.amount)) && typeof row.amount === 'number' &&
-    (row.kind === 'saving' ? goalIds.has(row.goalId) : (Object.hasOwn(types, row.kind) && row.amount > 0)) &&
+  if (!entries.every(row => backupAccount(row) && backupDate(row.date) && backupAmount(Math.abs(row.amount)) && typeof row.amount === 'number' &&
+    (row.kind === 'saving' ? goalAccounts.get(row.goalId) === accountOf(row) : (Object.hasOwn(types, row.kind) && row.amount > 0)) &&
+    (row.transferTo === undefined || (row.kind === 'expense' && Object.hasOwn(accounts, row.transferTo) && row.transferTo !== accountOf(row))) &&
     (row.items == null || (Array.isArray(row.items) &&
       row.items.every(item => item && typeof item.name === 'string' && backupAmount(item.amount)))))) return null;
   if (!goals.every(goal => goalHistoryIsValid(entries.filter(row => row.kind === 'saving' && row.goalId === goal.id)))) return null;
@@ -946,6 +1064,7 @@ document.addEventListener('click', event => {
   if (!button) return;
   const { id, kind, key } = button.dataset;
   switch (action) {
+    case 'select-account': switchAccount(button.dataset.account, true); break;
     case 'menu':
       setMenu(!menuOpen);
       if (!menuOpen) focusMenuButton();
@@ -1035,9 +1154,13 @@ document.addEventListener('click', event => {
       document.querySelector(`[data-action="mark-paid"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
       break;
     }
-    case 'remove-entry':
-      askConfirmation('Delete this entry?', 'This will remove the entry from your budget and update your balance.', 'confirm-entry', 'Delete entry', id);
+    case 'remove-entry': {
+      const transfer = data.entries.find(row => row.id === id)?.transferTo;
+      askConfirmation(transfer ? 'Delete this transfer?' : 'Delete this entry?', transfer
+        ? 'This removes the expense and its matching income from both accounts.'
+        : 'This will remove the entry from your budget and update your balance.', 'confirm-entry', transfer ? 'Delete transfer' : 'Delete entry', id);
       break;
+    }
     case 'confirm-entry': {
       const row = data.entries.find(entry => entry.id === id);
       if (row?.kind === 'saving' && !goalHistoryIsValid(goalEntries(row.goalId).filter(entry => entry.id !== id))) {
@@ -1104,7 +1227,12 @@ document.addEventListener('change', event => {
     exchange.from = input.value;
     updateExchange();
   }
-  if (input.form?.id === 'entry-form' && ['frequency', 'date'].includes(input.name)) entryFields(input.form);
+  if (input.form?.id === 'entry-form' && ['frequency', 'date', 'category', 'account'].includes(input.name)) {
+    entryFields(input.form, input.name === 'account');
+  }
+  if (input.form?.id === 'saving-form' && input.name === 'account') {
+    input.form.elements.goal.innerHTML = savingsGoalOptions(formAccount(input.form));
+  }
 });
 document.addEventListener('input', event => {
   if (event.target.matches('.date-control input')) syncDateValue(event.target);

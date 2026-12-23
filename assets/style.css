@@ -67,6 +67,27 @@ main:focus { outline: none; }
 h1 { font: 700 clamp(32px, 3.4vw, 49px)/1.07 var(--display); letter-spacing: -.037em; }
 .page-subtitle { color: var(--muted); margin-top: 7px; font-size: 13px; }
 .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.account-switch {
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 4px;
+  width: min(100%, 310px); padding: 4px; margin-bottom: 15px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+}
+.account-switch button, .account-choice span {
+  min-height: 40px; min-width: 0; padding: 4px 10px;
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+  color: var(--muted); font-weight: 650;
+}
+.account-switch button:hover, .account-choice:hover span { color: var(--text); }
+.account-switch button[aria-pressed="true"], .account-choice input:checked + span { background: #3a2d3b; border-color: #685064; color: var(--neon); }
+.account-field { min-width: 0; border: 0; padding: 0; margin: 0; }
+.account-field legend { padding: 0; font-size: 13px; font-weight: 650; }
+.account-field .account-switch { width: 100%; margin: 5px 0 0; }
+.account-choice { position: relative; cursor: pointer; }
+.account-choice span { display: grid; place-items: center; text-align: center; }
+.account-choice input {
+  position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; padding: 0; margin: 0;
+}
+.account-choice input:focus-visible + span { outline: 2px solid var(--neon); outline-offset: 2px; }
 .button, .icon-button, .month-label, .text-button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; border-radius: 9px; min-height: 42px; font-weight: 650; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
 .button { padding: 0 14px; white-space: nowrap; }
 .button:hover, .icon-button:hover, .month-label:hover { background: var(--panel-raised); border-color: #57536b; }
@@ -85,6 +106,13 @@ h1 { font: 700 clamp(32px, 3.4vw, 49px)/1.07 var(--display); letter-spacing: -.0
 .month-popover { position: absolute; z-index: 2; right: 0; top: calc(100% + 8px); padding: 12px; background: var(--panel-raised); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 25px #0006; }
 .mobile-menu, .scrim { display: none; }
 .overview-top, .overview-bottom { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr); gap: 16px; }
+.account-cards {
+  display: flex; min-width: 0; gap: 12px; overflow-x: auto; overscroll-behavior-inline: contain;
+  scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: var(--radius);
+}
+.account-cards::-webkit-scrollbar { display: none; }
+.account-card { flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.hero-account { margin-bottom: 9px; font-size: 12px; font-weight: 750; color: var(--neon); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
 .hero {
   position: relative;
@@ -215,6 +243,7 @@ dialog::backdrop { background: #12111cba; backdrop-filter: blur(4px); }
 .dialog-top h2 { font-size: 22px; }
 .dialog-top .icon-button { min-height: 36px; width: 36px; flex-basis: 36px; }
 .form { display: grid; gap: 13px; }
+.entry-account { color: var(--neon); font-weight: 650; }
 label { display: grid; gap: 5px; font-weight: 650; font-size: 13px; min-width: 0; }
 label small { color: var(--muted); font-weight: 500; }
 input, select { display: block; width: 100%; min-width: 0; min-height: 43px; border: 1px solid #4e475d; border-radius: 8px; background: #191927; color: var(--text); padding: 0 var(--field-inset); font-size: 14px; }
@@ -393,6 +422,9 @@ button:disabled:hover { background-color: var(--panel); border-color: var(--line
 }
 @media (max-width: 650px) {
   :root { --phone-control-height: 48px; --phone-control-radius: 9px; --phone-gutter: 16px; --phone-form-gap: 14px; }
+  .account-switch { width: 100%; margin-bottom: 12px; }
+  .account-switch button, .account-choice span { min-height: 44px; }
+  .account-choice input { height: 1px; min-height: 0; }
   main {
     padding: max(18px, env(safe-area-inset-top)) max(var(--phone-gutter), env(safe-area-inset-right))
       calc(var(--bottom-nav-height) + 84px + env(safe-area-inset-bottom)) max(var(--phone-gutter), env(safe-area-inset-left));
