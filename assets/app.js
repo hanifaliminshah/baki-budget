@@ -17,7 +17,6 @@ const icons = {
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
   wallet: '<path d="M20 8V5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h15V8H5a2 2 0 0 1-2-2"/><path d="M20 12h-4a2 2 0 0 0 0 4h4m-4-2h.01"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   repeat: '<path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/>',
   local: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4m-4 4v2"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
@@ -221,7 +220,7 @@ function monthlyData(key, account = activeAccount) {
   const expenses = rows.filter(row => !['income', 'investment', 'saving'].includes(row.kind));
   const payments = paymentsForMonth(key, account);
   const unpaid = payments.filter(row => !row.payment);
-  const left = sum(income) - sum(expenses) - sum(investments) - sum(unpaid) - sum(savings);
+  const left = sum(income) - sum(expenses) - sum(investments) - sum(savings);
   return { rows, income, investments, expenses, payments, unpaid, savings, left };
 }
 function goalEntries(goalId) {
@@ -381,13 +380,12 @@ function unpaidList(unpaid) {
   return `<div class="payment-list">${unpaid.map(paymentRow).join('')}</div>
     <p class="upcoming-total"><span>Unpaid this month</span><strong>${bnd(sum(unpaid))}</strong></p>`;
 }
-function balanceCard(account, { left, unpaid }) {
+function balanceCard(account, { left }) {
   return `<section class="card hero account-card" data-balance-account="${account}" aria-hidden="${account !== activeAccount}">
       <p class="hero-account">${escapeHtml(accountName(account))}</p>
       <h2 class="hero-title">${icon('wallet', 18)}Money left this month</h2>
       <div class="hero-value ${left < 0 ? 'negative' : ''}"><small>BND</small><strong>${money(left)}</strong></div>
-      <p class="hero-description">After spending, reserved payments, savings, and investments</p>
-      <p class="hero-note">${icon(unpaid.length ? 'clock' : 'check', 15)}${unpaid.length ? `Includes ${bnd(sum(unpaid))} reserved for unpaid bills and loans` : 'No unpaid bills or loans reserved this month'}</p>
+      <p class="hero-description">After recorded expenses, savings, and investments</p>
     </section>`;
 }
 function renderOverview(summary) {
