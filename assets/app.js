@@ -23,6 +23,7 @@ const icons = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   backup: '<path d="M12 3v11m-4-4 4 4 4-4M5 14v6h14v-6"/>',
+  settings: '<path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   check: '<path d="m5 12 4 4L19 6"/>'
 };
 
@@ -35,7 +36,8 @@ const pages = {
   loans: ['Loans', 'loan', 'Track your monthly loan payments.'],
   savings: ['Savings', 'saving', 'Set money aside for the things you’re saving for.'],
   investments: ['Investments', 'investment', 'Money you’ve set aside for investments.'],
-  calculator: ['Calculator', 'calculator', 'Do the maths and convert between currencies.']
+  calculator: ['Calculator', 'calculator', 'Do the maths and convert between currencies.'],
+  settings: ['Settings', 'settings', 'Manage your budget accounts.']
 };
 const types = {
   income: ['Income', 'Add income'],
@@ -48,7 +50,7 @@ const types = {
 const incomeTypes = ['Salary', 'Carry-over', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
 const accounts = { scb: { name: 'Standard Chartered', short: 'SCB' }, bibd: { name: 'BIBD', short: 'BIBD' } };
 const transferTypes = { 'Transfer to BIBD': 'bibd', 'Transfer to SCB': 'scb' };
-const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other', ...Object.keys(transferTypes)];
+const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other'];
 const expenseGroups = [
   ['Everyday', 'expense', '#8b9bbb'],
   ['Groceries', 'grocery', '#9fbbaa'],
@@ -65,6 +67,8 @@ const fieldDateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month
 const storageKey = 'baki-budget-v1';
 const main = document.getElementById('main');
 const dialog = document.getElementById('dialog');
+// An installed app can load an older HTML shell before its cache refreshes.
+document.querySelector('.quick-add')?.remove();
 const today = () => isoDate(new Date());
 const uid = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
 let data = readData();
@@ -111,15 +115,28 @@ function getPage() {
   return Object.hasOwn(pages, hash) ? hash : 'overview';
 }
 function readActiveAccount() {
-  try { return localStorage.getItem(storageKey + '-account') === 'bibd' ? 'bibd' : 'scb'; }
+  try { return twoAccounts() && localStorage.getItem(storageKey + '-account') === 'bibd' ? 'bibd' : 'scb'; }
   catch { return 'scb'; }
+}
+function accountSettings(value) {
+  const names = Object.fromEntries(Object.entries(accounts).map(([id, bank]) => {
+    const name = value?.names?.[id];
+    return [id, typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : bank.name];
+  }));
+  return { multiple: value?.multiple !== false, names };
+}
+function twoAccounts() { return data.accountSettings.multiple; }
+function accountName(id) { return data.accountSettings.names[id]; }
+function accountLabel(id) {
+  const label = accountName(id);
+  return label === accounts[id].name ? accounts[id].short : label;
 }
 function accountOf(row) { return row?.account === 'bibd' ? 'bibd' : 'scb'; }
 function otherAccount(account) { return account === 'bibd' ? 'scb' : 'bibd'; }
 function transferCategory(destination) { return `Transfer to ${accounts[destination].short}`; }
 function expenseGroup(row) { return row.transferTo ? 'transfer' : row.kind; }
 function selectAccount(account) {
-  if (!Object.hasOwn(accounts, account) || activeAccount === account) return false;
+  if (!Object.hasOwn(accounts, account) || (account === 'bibd' && !twoAccounts()) || activeAccount === account) return false;
   activeAccount = account;
   filter = 'all';
   try { localStorage.setItem(storageKey + '-account', account); } catch {}
@@ -130,16 +147,19 @@ function switchAccount(account, focus = false) {
   render();
   if (focus) main.querySelector('[data-action="select-account"][aria-pressed="true"]')?.focus({ preventScroll: true });
 }
-function emptyData() { return { entries: [], schedules: [], skipped: [], goals: [], shoppingItems: [] }; }
-function withoutDemo({ entries, schedules, skipped, goals = [], shoppingItems = [], demo }) {
-  if (!demo) return { entries, schedules, skipped, goals, shoppingItems };
+function emptyData(settings) {
+  return { entries: [], schedules: [], skipped: [], goals: [], shoppingItems: [], accountSettings: accountSettings(settings) };
+}
+function withoutDemo({ entries, schedules, skipped, goals = [], shoppingItems = [], demo, accountSettings: settings }) {
+  const preferences = accountSettings(settings);
+  if (!demo) return { entries, schedules, skipped, goals, shoppingItems, accountSettings: preferences };
   const isSample = id => typeof id === 'string' && id.startsWith('sample-');
   return {
     entries: entries.filter(row => !isSample(row.id) && !isSample(row.goalId)),
     schedules: schedules.filter(row => !isSample(row.id)),
     skipped: skipped.filter(id => !isSample(id)),
     goals: goals.filter(row => !isSample(row.id)),
-    shoppingItems
+    shoppingItems, accountSettings: preferences
   };
 }
 function readData() {
@@ -192,7 +212,7 @@ function monthlyData(key, account = activeAccount) {
   const incoming = dated.filter(entry => entry.kind === 'expense' && entry.transferTo === account && accountOf(entry) !== account)
     .map(entry => ({
       id: entry.id, kind: 'income', account, date: entry.date, amount: entry.amount,
-      name: entry.name || `Transfer from ${accounts[accountOf(entry)].short}`, category: 'Miscellaneous', transferFrom: accountOf(entry)
+      name: entry.name || `Transfer from ${accountLabel(accountOf(entry))}`, category: 'Miscellaneous', transferFrom: accountOf(entry)
     }));
   const rows = [...ownRows, ...incoming].sort((a, b) => b.date.localeCompare(a.date));
   const income = rows.filter(row => row.kind === 'income');
@@ -218,14 +238,15 @@ function goalHistoryIsValid(entries) {
   return true;
 }
 function entryName(row) {
+  if (row.transferTo && !row.name) return `Transfer to ${accountLabel(row.transferTo)}`;
   if (row.kind === 'saving') return data.goals.find(goal => goal.id === row.goalId)?.name || 'Savings';
   return row.name || (row.kind === 'grocery'
     ? `Grocery trip · ${dateShort.format(fromIso(row.date))}`
     : row.category || types[row.kind][0]);
 }
 function entryCategory(row) {
-  if (row.transferFrom) return `Miscellaneous · From ${accounts[row.transferFrom].short}`;
-  if (row.transferTo) return `Transfer to ${accounts[row.transferTo].short}`;
+  if (row.transferFrom) return `Miscellaneous · From ${accountLabel(row.transferFrom)}`;
+  if (row.transferTo) return `Transfer to ${accountLabel(row.transferTo)}`;
   if (row.kind === 'saving') return row.amount < 0 ? 'Savings withdrawal' : 'Savings contribution';
   if (row.kind === 'grocery') return row.items?.length ? `Groceries · ${row.items.length} ${row.items.length === 1 ? 'item' : 'items'}` : 'Groceries';
   if (row.scheduleId) return row.kind === 'loan' ? 'Monthly loan' : 'Monthly bill';
@@ -247,18 +268,19 @@ function focusMenuButton() {
 function renderSidebar() {
   const link = (key) => `<a class="nav-link" href="#${key}" ${page === key ? 'aria-current="page"' : ''}>${icon(pages[key][1])}${pages[key][0]}</a>`;
   document.getElementById('navigation').innerHTML =
-    `<div class="nav-group">${Object.keys(pages).slice(0, -1).map(link).join('')}</div><div class="nav-group">${link('calculator')}</div>`;
+    `<div class="nav-group">${Object.keys(pages).filter(key => !['calculator', 'settings'].includes(key)).map(link).join('')}</div>
+    <div class="nav-group">${link('calculator')}${link('settings')}</div>`;
   document.getElementById('sidebar-footer').innerHTML =
     `<div class="local-note"><span class="mini-icon">${icon('local', 16)}</span><div><strong>On this device</strong><small>Saved in this browser</small></div></div>
     <button class="backup-button" data-action="backup">${icon('backup', 17)}Backup &amp; restore</button>`;
   document.querySelector('.sidebar-dismiss').innerHTML = icon('close', 19);
 }
 function renderMobileControls() {
-  const links = [['overview', 'Home'], ['expenses', 'Expenses'], ['groceries', 'Groceries'], ['savings', 'Savings']];
+  const links = [['overview', 'Home'], ['income', 'Income'], ['expenses', 'Expenses'], ['bills', 'Bills']];
+  const currentInMenu = !links.some(([key]) => key === page);
   document.getElementById('mobile-navigation').innerHTML = links.map(([key, label]) =>
     `<a href="#${key}" ${key === page ? 'aria-current="page"' : ''}>${icon(pages[key][1], 19)}<span>${label}</span></a>`).join('') +
-    `<button data-action="menu" aria-label="More budget sections" aria-controls="sidebar" aria-expanded="${menuOpen}">${icon('menu', 19)}<span>More</span></button>`;
-  document.querySelector('.quick-add').innerHTML = icon('plus', 26);
+    `<button data-action="menu" aria-label="More budget sections" aria-controls="sidebar" aria-expanded="${menuOpen}" ${currentInMenu ? 'aria-current="true"' : ''}>${icon('menu', 19)}<span>More</span></button>`;
 }
 function actionButton(action, label, kind = '', primary = true) {
   return `<button class="button${primary ? ' primary' : ''}" data-action="${action}" ${kind ? `data-kind="${kind}"` : ''}>${icon('plus', 17)}${label}</button>`;
@@ -273,19 +295,20 @@ function monthControl() {
 }
 function accountControl() {
   return `<div class="account-switch" role="group" aria-label="Budget account">
-    ${Object.entries(accounts).map(([id, bank]) =>
-      `<button type="button" data-action="select-account" data-account="${id}" aria-pressed="${id === activeAccount}">${bank.name}</button>`).join('')}
+    ${Object.keys(accounts).map(id =>
+      `<button type="button" data-action="select-account" data-account="${id}" aria-pressed="${id === activeAccount}">${escapeHtml(accountName(id))}</button>`).join('')}
   </div>`;
 }
 function header(action = '') {
   const [title, , description] = pages[page];
+  const showBudget = !['calculator', 'settings'].includes(page);
   return `<header class="page-header">
     <div class="header-title">
       <button class="icon-button mobile-menu" data-action="menu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="${menuOpen}">${icon('menu')}</button>
       <div><h1>${title}</h1><p class="page-subtitle">${description}</p></div>
     </div>
-    ${page === 'calculator' ? '' : `<div class="header-actions">${monthControl()}${action}</div>`}
-  </header>${page === 'calculator' ? '' : accountControl()}`;
+    ${showBudget ? `<div class="header-actions">${monthControl()}${action}</div>` : ''}
+  </header>${showBudget && twoAccounts() ? accountControl() : ''}`;
 }
 function empty(title, description, kind) {
   return `<div class="empty"><strong>${title}</strong><p>${description}</p>
@@ -360,7 +383,7 @@ function unpaidList(unpaid) {
 }
 function balanceCard(account, { left, unpaid }) {
   return `<section class="card hero account-card" data-balance-account="${account}" aria-hidden="${account !== activeAccount}">
-      <p class="hero-account">${accounts[account].name}</p>
+      <p class="hero-account">${escapeHtml(accountName(account))}</p>
       <h2 class="hero-title">${icon('wallet', 18)}Money left this month</h2>
       <div class="hero-value ${left < 0 ? 'negative' : ''}"><small>BND</small><strong>${money(left)}</strong></div>
       <p class="hero-description">After spending, reserved payments, savings, and investments</p>
@@ -370,8 +393,8 @@ function balanceCard(account, { left, unpaid }) {
 function renderOverview(summary) {
   const { rows, income, investments, expenses, unpaid, savings } = summary;
   return header(actionButton('add', 'Add entry')) + `<div class="overview-top">
-    <div class="account-cards" aria-label="Account balances">${Object.keys(accounts).map(account =>
-      balanceCard(account, account === activeAccount ? summary : monthlyData(month, account))).join('')}</div>
+    ${twoAccounts() ? `<div class="account-cards" aria-label="Account balances">${Object.keys(accounts).map(account =>
+      balanceCard(account, account === activeAccount ? summary : monthlyData(month, account))).join('')}</div>` : balanceCard('scb', summary)}
     ${chart(expenses)}
   </div>
   <div class="metrics">${metric('income', income)}${metric('expenses', expenses, 'Posted expenses')}${metric('savings', savings, 'Net savings')}${metric('investments', investments)}</div>
@@ -624,6 +647,42 @@ function renderCalculator() {
     <div class="converter-foot"><button class="text-button" data-action="use-result">Use calculator result ${icon('arrow', 14)}</button><p class="tiny-note">Approximate fixed rates</p></div>`)}
   </div>`;
 }
+function renderSettings() {
+  const multiple = twoAccounts();
+  return header() + `<div class="settings-content">${section('Accounts', `
+    <label class="settings-switch">
+      <span><strong>Use two accounts</strong><small>Switch between two budgets and record transfers between them.</small></span>
+      <input id="two-accounts-setting" type="checkbox" role="switch" ${multiple ? 'checked' : ''}>
+    </label>
+    <form id="account-names-form" class="form settings-names">
+      ${field('Account 1 name', 'scb', `type="text" maxlength="40" required value="${escapeHtml(accountName('scb'))}"`)}
+      <div class="second-account-name" ${multiple ? '' : 'hidden'}>${field('Account 2 name', 'bibd',
+        `type="text" maxlength="40" required value="${escapeHtml(accountName('bibd'))}" ${multiple ? '' : 'disabled'}`)}</div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="form-actions"><button type="submit" class="button primary">Save account names</button></div>
+    </form>`)}</div>`;
+}
+function setAccountMode(input) {
+  data.accountSettings.multiple = input.checked;
+  if (!input.checked) selectAccount('scb');
+  const second = main.querySelector('.second-account-name');
+  second.hidden = !input.checked;
+  second.querySelector('input').disabled = !input.checked;
+  if (persist()) announce(input.checked ? 'Two accounts enabled' : 'Single account enabled');
+}
+function saveAccountNames(form) {
+  const fields = new FormData(form);
+  const names = { ...data.accountSettings.names };
+  for (const id of Object.keys(accounts)) {
+    if (!fields.has(id)) continue;
+    const name = fields.get(id).trim();
+    if (!name) return formError(form, 'Enter a name for each account.');
+    names[id] = name;
+  }
+  data.accountSettings = accountSettings({ ...data.accountSettings, names });
+  if (persist()) announce('Account names saved');
+  form.querySelector('.form-error').hidden = true;
+}
 function exchangeFormat(value, code) {
   const digits = code === 'IDR' ? 0 : 2;
   return new Intl.NumberFormat('en-BN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
@@ -653,7 +712,8 @@ const renderPage = {
   loans: (summary) => renderPayments('loan', summary),
   savings: renderSavings,
   investments: renderInvestments,
-  calculator: renderCalculator
+  calculator: renderCalculator,
+  settings: renderSettings
 };
 function render() {
   renderSidebar();
@@ -712,23 +772,25 @@ function openAdd() {
     `<button class="button entry-choice" data-action="entry" data-kind="${kind}"><span class="mini-icon ${kind}">${icon(kind, 16)}</span>${label}</button>`).join('')}
     <button class="button entry-choice" data-action="savings-entry"><span class="mini-icon saving">${icon('saving', 16)}</span>Savings</button></div>`);
 }
-function openQuickAdd() {
-  showDialog('Quick add', `<div class="quick-options">
-    <button class="button entry-choice" data-action="entry" data-kind="expense"><span class="mini-icon expense">${icon('expense', 17)}</span>Add expense</button>
-    <button class="button entry-choice" data-action="entry" data-kind="income"><span class="mini-icon income">${icon('income', 17)}</span>Add income</button>
-  </div>`);
-}
 function getOptions(options, selected) {
   return options.map(value => `<option ${selected === value ? 'selected' : ''}>${value}</option>`).join('');
+}
+function expenseCategoryOptions(row) {
+  const selected = row?.transferTo ? transferCategory(row.transferTo) : row?.category;
+  const options = twoAccounts() || !row?.transferTo ? getOptions(expenseTypes, selected) : '';
+  const transfers = Object.entries(transferTypes).filter(([, id]) => twoAccounts() || id === row?.transferTo);
+  return options + transfers.map(([value, id]) =>
+    `<option value="${value}" ${selected === value ? 'selected' : ''}>Transfer to ${escapeHtml(accountLabel(id))}</option>`).join('');
 }
 function field(label, name, attrs) {
   return `<label>${label}<input name="${name}" ${attrs}></label>`;
 }
 function accountField(account, locked = false) {
-  if (locked) return `<p class="entry-account tiny-note">${accounts[account].name}</p>`;
+  if (!twoAccounts()) return '';
+  if (locked) return `<p class="entry-account tiny-note">${escapeHtml(accountName(account))}</p>`;
   return `<fieldset class="account-field"><legend>Account</legend><div class="account-switch">
-    ${Object.entries(accounts).map(([id, bank]) => `<label class="account-choice">
-      <input type="radio" name="account" value="${id}" ${id === account ? 'checked' : ''}><span>${bank.name}</span>
+    ${Object.keys(accounts).map(id => `<label class="account-choice">
+      <input type="radio" name="account" value="${id}" ${id === account ? 'checked' : ''}><span>${escapeHtml(accountName(id))}</span>
     </label>`).join('')}
   </div></fieldset>`;
 }
@@ -797,7 +859,7 @@ function entryFields(form, accountChanged = false) {
     name.placeholder = destination ? 'e.g. Monthly top-up' : 'e.g. Fuel';
     const direction = form.querySelector('.transfer-direction');
     direction.hidden = !destination;
-    direction.textContent = destination ? `${accounts[otherAccount(destination)].name} → ${accounts[destination].name}` : '';
+    direction.textContent = destination ? `${accountName(otherAccount(destination))} → ${accountName(destination)}` : '';
   }
   const monthly = form.dataset.schedule === 'true' || form.elements.frequency?.value === 'monthly';
   const date = form.elements.date;
@@ -823,7 +885,8 @@ function openEntry(kind, row, schedule = false) {
   const optional = kind === 'grocery' || kind === 'income';
   const dateHint = schedule ? scheduleEditDefaults(row) : { date: row?.date || defaultEntryDate() };
   const category = kind === 'income' || kind === 'expense'
-    ? `<label>${kind === 'income' ? 'Income type' : 'Category'}<select name="category">${getOptions(kind === 'income' ? incomeTypes : expenseTypes, row?.category)}</select></label>` : '';
+    ? `<label>${kind === 'income' ? 'Income type' : 'Category'}<select name="category">${kind === 'income'
+      ? getOptions(incomeTypes, row?.category) : expenseCategoryOptions(row)}</select></label>` : '';
   const lineItems = kind === 'grocery' ? `<details class="trip-details" ${row?.items?.length ? 'open' : ''}><summary>Add individual items (optional)</summary><div class="trip-items">${(row?.items?.length ? row.items : [{}]).map(tripItem).join('')}</div><button class="text-button" type="button" data-action="add-item">${icon('plus', 15)}Add item</button><p class="tiny-note">If you leave the trip total blank, the app adds up the item prices.</p></details>` : '';
   const name = field(`<span class="entry-name-label">${nameLabel}</span>`, 'name', `type="text" maxlength="90" placeholder="${placeholder}" value="${escapeHtml(row?.name)}" ${optional ? '' : 'required'} autofocus`);
   const amount = field(kind === 'grocery' ? 'Trip total (BND)' : 'Amount (BND)', 'amount',
@@ -891,8 +954,8 @@ function savingsGoalOptions(account, selected) {
   return accountGoals.map(goal => `<option value="${escapeHtml(goal.id)}" ${goal.id === selected ? 'selected' : ''}>${escapeHtml(goal.name)}</option>`).join('');
 }
 function openSavingsTransfer(goalId, row, withdrawing = false) {
-  if (!data.goals.length) return openGoal();
   const account = row ? accountOf(row) : activeAccount;
+  if (!data.goals.some(goal => twoAccounts() || accountOf(goal) === account)) return openGoal();
   const date = row?.date || (month < today().slice(0, 7) ? month + '-01' : today());
   const remove = row ? `<button class="button danger" type="button" data-action="remove-entry" data-id="${escapeHtml(row.id)}">Delete entry</button>` : '';
   const selected = (row ? row.amount < 0 : withdrawing) ? 'withdraw' : 'deposit';
@@ -935,6 +998,9 @@ function saveEntry(form) {
   const isSchedule = form.dataset.schedule === 'true' || fields.get('frequency') === 'monthly';
   const category = fields.get('category') || '';
   const transferTo = kind === 'expense' && Object.hasOwn(transferTypes, category) ? transferTypes[category] : undefined;
+  if (transferTo && !twoAccounts() && !data.entries.some(row => row.id === id && row.transferTo === transferTo)) {
+    return formError(form, 'Enable two accounts in Settings to record a transfer.');
+  }
   const account = transferTo ? otherAccount(transferTo) : formAccount(form);
   if (!name && !transferTo && kind !== 'income' && kind !== 'grocery') return formError(form, 'Enter a name.');
   if (date < '1900-01-01' || date > '2199-12-31') return formError(form, 'Choose a valid date.');
@@ -971,7 +1037,7 @@ function finishChange(message, key = month, account = activeAccount) {
   const saved = persist();
   dialog.close();
   month = key;
-  selectAccount(account);
+  selectAccount(twoAccounts() ? account : 'scb');
   render();
   if (saved) announce(message);
 }
@@ -1017,7 +1083,7 @@ function uniqueIds(rows) {
 }
 function validateBackup({ format, version, budget } = {}) {
   if (format !== 'baki' || version !== 1 || !budget) return null;
-  const { entries, schedules, skipped, goals, shoppingItems = [], demo } = budget;
+  const { entries, schedules, skipped, goals, shoppingItems = [], demo, accountSettings: settings } = budget;
   if (![entries, schedules, skipped, goals, shoppingItems].every(Array.isArray) ||
       ![entries, schedules, goals, shoppingItems].every(uniqueIds)) return null;
   if (!shoppingItems.every(item => typeof item.name === 'string' && item.name.trim() && typeof item.bought === 'boolean')) return null;
@@ -1033,7 +1099,7 @@ function validateBackup({ format, version, budget } = {}) {
     (row.items == null || (Array.isArray(row.items) &&
       row.items.every(item => item && typeof item.name === 'string' && backupAmount(item.amount)))))) return null;
   if (!goals.every(goal => goalHistoryIsValid(entries.filter(row => row.kind === 'saving' && row.goalId === goal.id)))) return null;
-  return withoutDemo({ entries, schedules, skipped, goals, shoppingItems, demo });
+  return withoutDemo({ entries, schedules, skipped, goals, shoppingItems, demo, accountSettings: settings });
 }
 async function reviewBackup(form) {
   const file = new FormData(form).get('backup');
@@ -1081,7 +1147,6 @@ document.addEventListener('click', event => {
       break;
     }
     case 'add': openAdd(); break;
-    case 'quick-add': openQuickAdd(); break;
     case 'backup':
       setMenu(false);
       openBackup();
@@ -1183,7 +1248,7 @@ document.addEventListener('click', event => {
       askConfirmation('Reset your budget?', 'This deletes all entries, recurring payments, savings goals, and shopping list items saved in this browser.', 'confirm-reset', 'Delete all data');
       break;
     case 'confirm-reset':
-      data = emptyData();
+      data = emptyData(data.accountSettings);
       if (page !== 'overview') location.hash = 'overview';
       finishChange('Budget reset', today().slice(0, 7));
       break;
@@ -1208,6 +1273,7 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('change', event => {
   const input = event.target;
+  if (input.id === 'two-accounts-setting') setAccountMode(input);
   if (input.dataset.shoppingCheck) {
     const item = data.shoppingItems.find(row => row.id === input.dataset.shoppingCheck);
     if (item) {
@@ -1242,7 +1308,7 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('submit', event => {
-  const handlers = { 'entry-form': saveEntry, 'goal-form': saveGoal, 'saving-form': saveSavingsTransfer, 'backup-form': reviewBackup, 'shopping-form': addShoppingItem };
+  const handlers = { 'entry-form': saveEntry, 'goal-form': saveGoal, 'saving-form': saveSavingsTransfer, 'backup-form': reviewBackup, 'shopping-form': addShoppingItem, 'account-names-form': saveAccountNames };
   const handle = handlers[event.target.id];
   if (!handle) return;
   event.preventDefault();
@@ -1278,6 +1344,7 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('storage', event => {
   if (event.key !== storageKey) return;
   data = readData();
+  if (!twoAccounts()) selectAccount('scb');
   if (!dialog.open) render();
 });
 dialog.addEventListener('click', event => {
