@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141624">
+<meta name="description" content="A personal BND budget for expenses, groceries, bills, loans, and savings goals.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baki">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" href="./assets/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+<link rel="stylesheet" href="./assets/style.css">
+<title>Baki — Personal budget</title>
+<script src="./assets/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <a class="brand" href="#overview" aria-label="Baki overview"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><span>baki<span class="brand-dot">.</span></span></a>
+      <button class="icon-button sidebar-dismiss" data-action="menu" aria-label="Close navigation"></button>
+    </div>
+    <nav id="navigation" aria-label="Main navigation"></nav>
+    <div class="sidebar-footer" id="sidebar-footer"></div>
+  </aside>
+  <button class="scrim" data-action="menu" aria-label="Close navigation" hidden></button>
+  <main id="main" tabindex="-1"></main>
+</div>
+<nav id="mobile-navigation" class="bottom-nav" aria-label="Phone navigation"></nav>
+<button class="quick-add" data-action="quick-add" type="button" aria-label="Quick add income or expense" aria-haspopup="dialog"></button>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="toast" class="toast" role="status"></div>
+</body>
+</html>
