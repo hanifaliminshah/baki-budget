@@ -1,9 +1,9 @@
 const cachePrefix = 'baki-app-';
-const cacheName = cachePrefix + 'v1';
+const cacheName = cachePrefix + 'v2';
 const home = new URL('./index.html', self.registration.scope).href;
 const shell = [
   './', './index.html', './manifest.webmanifest', './assets/app.js', './assets/style.css',
-  './assets/tokyo-dusk.webp', './assets/icon-192.png', './assets/icon-512.png',
+  './assets/tokyo-dusk.webp', './assets/bibd-pond.webp', './assets/icon-192.png', './assets/icon-512.png',
   './assets/icon-maskable-512.png', './assets/apple-touch-icon.png'
 ];
 const appFiles = new Set(shell.map(path => new URL(path, self.registration.scope).href));
