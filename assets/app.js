@@ -49,12 +49,13 @@ const types = {
 const incomeTypes = ['Salary', 'Carry-over', 'Bonus', 'Side hustle', 'Extra income', 'Miscellaneous'];
 const accounts = { scb: { name: 'Standard Chartered', short: 'SCB' }, bibd: { name: 'BIBD', short: 'BIBD' } };
 const transferTypes = { 'Transfer to BIBD': 'bibd', 'Transfer to SCB': 'scb' };
-const expenseTypes = ['Everyday', 'Dining', 'Transport', 'Shopping', 'Health', 'Other'];
+const expenseTypes = ['Everyday', 'Dining', 'Outing', 'Transport', 'Shopping', 'Health', 'Other'];
 const expenseGroups = [
   ['Everyday', 'expense', '#8b9bbb'],
   ['Groceries', 'grocery', '#9fbbaa'],
   ['Bills', 'bill', '#ecc099'],
   ['Loans', 'loan', '#b88888'],
+  ['Outing', 'outing', '#dfa8b0'],
   ['Transfers', 'transfer', '#c1a4d1']
 ];
 const moneyFormat = new Intl.NumberFormat('en-BN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -133,7 +134,10 @@ function accountLabel(id) {
 function accountOf(row) { return row?.account === 'bibd' ? 'bibd' : 'scb'; }
 function otherAccount(account) { return account === 'bibd' ? 'scb' : 'bibd'; }
 function transferCategory(destination) { return `Transfer to ${accounts[destination].short}`; }
-function expenseGroup(row) { return row.transferTo ? 'transfer' : row.kind; }
+function expenseGroup(row) {
+  if (row.transferTo) return 'transfer';
+  return row.kind === 'expense' && row.category === 'Outing' ? 'outing' : row.kind;
+}
 function selectAccount(account) {
   if (!Object.hasOwn(accounts, account) || (account === 'bibd' && !twoAccounts()) || activeAccount === account) return false;
   activeAccount = account;
@@ -341,7 +345,7 @@ function chart(expenses) {
     const start = cursor;
     cursor += fraction;
     return { label, color, amount, start, end: cursor };
-  }).filter(segment => segment.label !== 'Transfers' || segment.amount > 0);
+  }).filter(segment => !['Outing', 'Transfers'].includes(segment.label) || segment.amount > 0);
   const stops = total ? segments.filter(s => s.amount > 0).map(s => `${s.color} ${s.start.toFixed(4)}% ${s.end.toFixed(4)}%`).join(',') : '';
   return section('Spending breakdown', `<div class="chart-body">
     <div class="donut" style="background:${stops ? 'conic-gradient(' + stops + ')' : '#25334b'}">
@@ -419,7 +423,7 @@ function renderIncome({ income }) {
 function renderExpenses({ expenses }) {
   const match = (row) => filter === 'all' || expenseGroup(row) === filter;
   const rows = expenses.filter(match);
-  const options = [['all', 'All categories'], ['expense', 'Everyday'], ['grocery', 'Groceries'], ['bill', 'Bills'], ['loan', 'Loans'], ['transfer', 'Transfers']];
+  const options = [['all', 'All categories'], ...expenseGroups.map(([label, group]) => [group, label])];
   const select = `<select class="activity-filter" id="expense-filter" aria-label="Filter expenses">${options.map(([key, label]) =>
     `<option value="${key}" ${filter === key ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const posted = section('Expense history', rows.length ? rowList(rows) : empty('No expenses here yet', 'Logged spending will appear here for the selected month.'), select);

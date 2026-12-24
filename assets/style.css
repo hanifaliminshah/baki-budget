@@ -16,7 +16,6 @@
   --field-inset: 14px;
   --bottom-nav-height: 64px;
   --display: "Young Serif", "Iowan Old Style", Georgia, serif;
-  --tokyo-art: url("./tokyo-dusk.webp");
   font-family: "Geist", "Instrument Sans", "Avenir Next", "Segoe UI", sans-serif;
   font-size: 14px;
   font-weight: 500;
@@ -116,6 +115,7 @@ h1 { font: 700 clamp(32px, 3.4vw, 49px)/1.07 var(--display); letter-spacing: -.0
 .hero-account { margin-bottom: 9px; font-size: 12px; font-weight: 750; color: var(--neon); overflow-wrap: anywhere; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
 .hero {
+  --card-art: url("./tokyo-dusk.webp");
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -131,7 +131,7 @@ h1 { font: 700 clamp(32px, 3.4vw, 49px)/1.07 var(--display); letter-spacing: -.0
   z-index: -2;
   position: absolute;
   inset: 0 0 0 20%;
-  background: var(--tokyo-art) 68% 53% / cover no-repeat;
+  background: var(--card-art) 68% 53% / cover no-repeat;
 }
 .hero::after {
   content: "";
@@ -141,6 +141,17 @@ h1 { font: 700 clamp(32px, 3.4vw, 49px)/1.07 var(--display); letter-spacing: -.0
   background: linear-gradient(90deg, #222236 6%, #252439 26%, #262439ec 42%, #24223878 62%, #1f1c2c12 82%),
               linear-gradient(0deg, #201d2bc0 0%, transparent 45%);
 }
+.hero[data-balance-account="bibd"] {
+  --card-art: url("./bibd-pond.webp");
+  --neon: #e7ecc9;
+  background: #1c303b;
+  border-color: #405761;
+}
+.hero[data-balance-account="bibd"]::after {
+  background: linear-gradient(90deg, #192b36 7%, #1b2c39 26%, #1c2e3bdd 44%, #1c303a69 66%, #1b2a3510 87%),
+              linear-gradient(0deg, #152733a8 0%, transparent 45%);
+}
+.hero[data-balance-account="bibd"] .hero-title { color: #dae6d7; }
 .hero-title { font-family: inherit; letter-spacing: 0; display: flex; align-items: center; gap: 8px; color: #f1d7cb; font-size: 14px; font-weight: 650; }
 .hero-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; color: var(--neon); margin-top: 8px; min-width: 0; }
 .hero-value small { font-size: clamp(16px, 2vw, 24px); letter-spacing: -.03em; font-weight: 700; }
@@ -331,7 +342,7 @@ select {
   .hero::before { inset: 0 0 0 12%; background-position: 71% center; }
   .hero::after { background: linear-gradient(90deg, #232236 4%, #242337f0 34%, #2523379b 57%, #1e1b2c10 95%), linear-gradient(0deg, #201d2bca 0%, transparent 48%); }
   .hero-value strong { font-size: clamp(37px, 11vw, 55px); }
-  .hero-description { max-width: 205px; }
+  .hero-description { max-width: min(188px, 59%); }
   .panel { padding: 15px; }
   .chart-body { min-height: auto; gap: 20px; }
   .donut { width: 112px; }
